@@ -61,6 +61,8 @@ const PIE_COLORS = [
 ];
 
 const ACCEPTED_TYPES = 'image/jpeg,image/png,image/webp,application/pdf';
+const MAX_RECEIPT_SIZE_BYTES = 4 * 1024 * 1024;
+const SUPPORTED_MIME_TYPES = new Set(ACCEPTED_TYPES.split(','));
 
 const EMPTY_FORM: ReceiptForm = {
   beneficiary: '', email: '', paymentMethod: '',
@@ -181,6 +183,14 @@ export function ReceiptUploader() {
 
   // ── Process file ──────────────────────────────────────────────────────────
   const processFile = useCallback(async (file: File) => {
+    if (!SUPPORTED_MIME_TYPES.has(file.type)) {
+      setError('Formato não suportado. Envie JPEG, PNG, WebP ou PDF.');
+      return;
+    }
+    if (file.size > MAX_RECEIPT_SIZE_BYTES) {
+      setError('O comprovante deve ter no máximo 4 MB.');
+      return;
+    }
     if (!session?.access_token) {
       setError('Sua sessão expirou. Entre novamente antes de enviar o comprovante.');
       return;
@@ -193,7 +203,7 @@ export function ReceiptUploader() {
 
       try {
         const base64 = await fileToBase64(file);
-        const mimeType = file.type || 'image/jpeg';
+        const mimeType = file.type;
         const { data, error } = await supabase.functions.invoke('process-receipt', {
           body: { fileBase64: base64, mimeType },
         });
@@ -326,7 +336,7 @@ export function ReceiptUploader() {
             <p className="text-sm text-muted-foreground mt-1">
               ou <span className="text-primary font-medium underline underline-offset-2">clique para selecionar</span>
             </p>
-            <p className="text-xs text-muted-foreground mt-2">JPEG · PNG · WebP · PDF</p>
+            <p className="text-xs text-muted-foreground mt-2">JPEG · PNG · WebP · PDF · até 4 MB</p>
           </div>
           <input
             ref={fileInputRef}

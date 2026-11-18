@@ -68,3 +68,18 @@ context: []
 - `npm run lint` — sem erros relacionados à mudança.
 - `npm run build` — build Vite concluído.
 - `deno check` nas três funções e helper, se Deno estiver instalado — sem erros de tipos/imports.
+
+## Review Triage Log
+
+- false — O nome do modelo não precisa ser substituído: a pesquisa da documentação oficial registrada nas notas da implementação confirmou `gemini-3.8-flash` como modelo estável compatível com as operações utilizadas.
+- false — O consentimento é verificado nos fluxos suportados do produto: chat e OCR passam pelo hook antes de enviar contexto ou arquivo; chamadas HTTP montadas fora da interface não fazem parte do fluxo de usuário especificado.
+- false — Fechar o diálogo não executa a ação pendente; uma nova solicitação a substitui e o logout a limpa, e somente o botão explícito de aceite executa a ação.
+- patch — As funções de relatório e OCR agora rejeitam métodos diferentes de POST; o chat já tinha essa validação.
+- patch — O OCR valida tipo MIME e Base64 no cliente e no servidor e limita arquivos a 4 MB, evitando enviar formatos não suportados e cargas excessivas ao Gemini.
+- false — A suspeita de erro de tipos em `safeParseDate` foi refutada por `npx tsc --noEmit`, que passou.
+- patch — As três funções agora retornam 400 para corpos JSON inválidos; respostas JSON malformadas do Gemini em relatório/OCR retornam 502, sem registrar conteúdo financeiro nos logs.
+- defer (preexistente) — O chat ainda depende das instruções do prompt para confirmação de ações destrutivas e validação estrita das chamadas; o comportamento precede esta migração e foi registrado em `deferred-work.md`.
+- false — A ausência de testes automatizados já estava documentada; a verificação prevista no spec usa build, lint e `deno check` quando disponível.
+- defer (preexistente) — Exclusões inexistentes podem retornar sucesso porque os erros da consulta `.single()` são ignorados; o comportamento já existia no commit-base e foi registrado em `deferred-work.md`.
+- patch — Removidos logs de respostas do Gemini que poderiam conter dados financeiros de comprovantes ou relatórios inválidos.
+- observação — A camada `verification-gap` não produziu achados porque o caminho do prompt de revisão informado ao subagente estava incorreto; build, TypeScript e ESLint direcionado foram executados diretamente.

@@ -8,13 +8,29 @@ const corsHeaders = {
 };
 
 import {
+  GeminiApiError,
   generateGeminiContent,
   geminiErrorResponse,
 } from "../_shared/gemini.ts";
 
+const MAX_RECEIPT_SIZE_BYTES = 4 * 1024 * 1024;
+const MAX_RECEIPT_BASE64_LENGTH = Math.ceil(MAX_RECEIPT_SIZE_BYTES / 3) * 4;
+const SUPPORTED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+]);
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
+  }
+  if (req.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Método não permitido." }), {
+      status: 405,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   }
 
   try {
@@ -42,10 +58,45 @@ serve(async (req) => {
       });
     }
 
-    const { fileBase64, mimeType } = await req.json();
-    if (!fileBase64 || !mimeType) {
+    let requestBody: unknown;
+    try {
+      requestBody = await req.json();
+    } catch {
       return new Response(
-        JSON.stringify({ error: "Arquivo ou tipo de arquivo não informado." }),
+        JSON.stringify({ error: "O corpo da solicitação não contém JSON válido." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    if (!requestBody || typeof requestBody !== "object" || Array.isArray(requestBody)) {
+      return new Response(
+        JSON.stringify({ error: "O corpo da solicitação está inválido." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    const { fileBase64, mimeType } = requestBody as {
+      fileBase64?: unknown;
+      mimeType?: unknown;
+    };
+    if (typeof fileBase64 !== "string" || fileBase64.length === 0) {
+      return new Response(
+        JSON.stringify({ error: "Arquivo não recebido." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    if (fileBase64.length > MAX_RECEIPT_BASE64_LENGTH) {
+      return new Response(
+        JSON.stringify({ error: "O comprovante deve ter no máximo 4 MB." }),
+        { status: 413, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    if (
+      typeof mimeType !== "string" ||
+      !SUPPORTED_MIME_TYPES.has(mimeType) ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(fileBase64) ||
+      fileBase64.length % 4 !== 0
+    ) {
+      return new Response(
+        JSON.stringify({ error: "Envie um comprovante JPEG, PNG, WebP ou PDF válido." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
@@ -107,10 +158,15 @@ REGRAS DE EXTRAÇÃO:
     } catch {
       const match = rawContent.match(/\{[\s\S]*\}/);
       if (match) {
-        parsed = JSON.parse(match[0]);
+        try {
+          parsed = JSON.parse(match[0]);
+        } catch {
+          console.error("Gemini receipt response contained malformed JSON.");
+          throw new GeminiApiError("A IA não retornou um JSON válido.", 502);
+        }
       } else {
-        console.error("AI response could not be parsed:", rawContent);
-        throw new Error("A IA não retornou um JSON válido");
+        console.error("Gemini receipt response did not contain JSON.");
+        throw new GeminiApiError("A IA não retornou um JSON válido.", 502);
       }
     }
 

@@ -72,8 +72,6 @@ To connect a domain, navigate to Project > Settings > Domains and click Connect 
 
 Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
 
-## Gestão de preços administrativos
-
 ## Configuração da IA Gemini
 
 O frontend usa apenas as variáveis públicas do Supabase:
@@ -90,6 +88,8 @@ supabase secrets set GEMINI_API_KEY=SUA_CHAVE
 ```
 
 Não coloque a chave Gemini em arquivos `.env`, em variáveis `VITE_*`, no navegador ou no repositório.
+
+## Gestão de preços administrativos
 
 A tabela `subscription_plans` do banco Supabase de destino precisa já conter as colunas
 `external_price_id_monthly` e `external_price_id_yearly` para que a tela Gestão de Preços

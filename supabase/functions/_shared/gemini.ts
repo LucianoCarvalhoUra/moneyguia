@@ -74,12 +74,24 @@ export async function generateGeminiContent(
   );
   endpoint.searchParams.set("key", apiKey);
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(request),
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+      signal,
+    });
+  } catch {
+    if (signal?.aborted) {
+      throw new GeminiApiError("Solicitação cancelada.", 499);
+    }
+    console.error("Gemini API request could not be reached.");
+    throw new GeminiApiError(
+      "Não foi possível conectar ao serviço Gemini. Tente novamente.",
+      502,
+    );
+  }
 
   let payload: unknown;
   try {

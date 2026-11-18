@@ -8,6 +8,7 @@ const corsHeaders = {
 };
 
 import {
+  GeminiApiError,
   generateGeminiContent,
   geminiErrorResponse,
 } from "../_shared/gemini.ts";
@@ -15,6 +16,12 @@ import {
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
+  }
+  if (req.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Método não permitido." }), {
+      status: 405,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   }
 
   try {
@@ -42,15 +49,42 @@ serve(async (req) => {
       });
     }
 
-    const { prompt, financialData } = await req.json();
-    if (!prompt || !financialData) {
+    let requestBody: unknown;
+    try {
+      requestBody = await req.json();
+    } catch {
+      return new Response(
+        JSON.stringify({ error: "O corpo da solicitação não contém JSON válido." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    if (!requestBody || typeof requestBody !== "object" || Array.isArray(requestBody)) {
+      return new Response(
+        JSON.stringify({ error: "O corpo da solicitação está inválido." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    const { prompt, financialData } = requestBody as {
+      prompt?: unknown;
+      financialData?: unknown;
+    };
+    if (
+      typeof prompt !== "string" ||
+      !prompt.trim() ||
+      !financialData ||
+      typeof financialData !== "object" ||
+      Array.isArray(financialData)
+    ) {
       return new Response(JSON.stringify({ error: "Informe o pedido e os dados financeiros." }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    const today: string = financialData.today || new Date().toISOString().split("T")[0];
+    const financialDataRecord = financialData as Record<string, unknown>;
+    const today = typeof financialDataRecord.today === "string"
+      ? financialDataRecord.today
+      : new Date().toISOString().split("T")[0];
     const todayDate = new Date(today + "T00:00:00");
     const currentMonth = todayDate.getMonth() + 1; // 1-indexed
     const currentYear = todayDate.getFullYear();
@@ -162,12 +196,12 @@ ${JSON.stringify(financialData)}`;
         try {
           reportJson = JSON.parse(match[0]);
         } catch {
-          console.error("Failed to parse AI JSON:", rawContent);
-          throw new Error("Não foi possível interpretar a resposta da IA");
+          console.error("Failed to parse Gemini report JSON.");
+          throw new GeminiApiError("Não foi possível interpretar a resposta da IA.", 502);
         }
       } else {
-        console.error("No JSON found in AI response:", rawContent);
-        throw new Error("A IA não retornou um relatório válido");
+        console.error("Gemini report response did not contain JSON.");
+        throw new GeminiApiError("A IA não retornou um relatório válido.", 502);
       }
     }
 

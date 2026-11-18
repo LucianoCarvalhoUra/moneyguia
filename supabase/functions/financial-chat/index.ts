@@ -425,7 +425,23 @@ serve(async (req) => {
       );
     }
 
-    const { messages, financialContext, categoriesMap, incomeCategoriesMap } = await req.json();
+    let requestBody: unknown;
+    try {
+      requestBody = await req.json();
+    } catch {
+      return new Response(
+        JSON.stringify({ error: "O corpo da solicitação não contém JSON válido." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    if (!requestBody || typeof requestBody !== "object" || Array.isArray(requestBody)) {
+      return new Response(
+        JSON.stringify({ error: "O corpo da solicitação está inválido." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+    const { messages, financialContext, categoriesMap, incomeCategoriesMap } =
+      requestBody as Record<string, unknown>;
     if (
       !Array.isArray(messages) ||
       typeof financialContext !== "string" ||
@@ -454,7 +470,7 @@ serve(async (req) => {
     }
 
     // Build categories info for the system prompt
-    const categoriesInfo = categoriesMap
+    const categoriesInfo = Array.isArray(categoriesMap)
       ? `\n=== CATEGORIAS DE DESPESA DO USUÁRIO (use os IDs para criar despesas) ===\n${
           categoriesMap.map((c: any) => {
             const subs = c.subcategories?.length
@@ -465,7 +481,7 @@ serve(async (req) => {
         }`
       : "";
 
-    const incomeCategoriesInfo = incomeCategoriesMap
+    const incomeCategoriesInfo = Array.isArray(incomeCategoriesMap)
       ? `\n=== CATEGORIAS DE RECEITA DO USUÁRIO (use os IDs para criar receitas) ===\n${
           incomeCategoriesMap.map((c: any) => `- ${c.name} (id: ${c.id})`).join("\n")
         }`
