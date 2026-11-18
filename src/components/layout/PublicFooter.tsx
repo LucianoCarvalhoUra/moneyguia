@@ -9,7 +9,7 @@ export default function PublicFooter() {
           {/* Logo e descrição */}
           <div className="md:col-span-1">
             <Link to="/" className="flex items-center gap-2">
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#059669] text-white">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                 <Wallet className="h-5 w-5" />
               </div>
               <span className="text-xl font-bold tracking-tight text-[#1e293b]">MoneyGuia</span>

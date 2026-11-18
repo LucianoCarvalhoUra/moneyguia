@@ -45,9 +45,6 @@ export default function Planos() {
     if (reason === "upgrade_required" && feature === "ai_classification") {
       return "Classificacao com IA exige plano Premium ou Controle Total.";
     }
-    if (reason === "upgrade_required" && feature === "extra_control") {
-      return "Controle Extra exige o plano Controle Total.";
-    }
     if (reason === "upgrade_required" && feature === "visual_edit") {
       return "Edição Visual e Interativa exige o plano Controle Total.";
     }

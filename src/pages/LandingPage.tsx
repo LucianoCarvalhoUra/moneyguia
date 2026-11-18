@@ -120,7 +120,7 @@ export default function LandingPage() {
               <div className="grid gap-4">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
                   <p className="text-sm font-medium text-[#64748b]">Crescimento projetado</p>
-                  <p className="mt-1 text-3xl font-bold text-[#059669]">+18,2%</p>
+                  <p className="mt-1 text-3xl font-bold text-primary">+18,2%</p>
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -129,7 +129,7 @@ export default function LandingPage() {
                     <p className="text-xs text-[#64748b]">Proteção multicamada para seus dados.</p>
                   </div>
                   <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <TrendingUp className="h-5 w-5 text-[#059669]" aria-hidden="true" />
+                    <TrendingUp className="h-5 w-5 text-primary" aria-hidden="true" />
                     <p className="mt-3 text-sm font-semibold text-[#1e293b]">Metas em alta</p>
                     <p className="text-xs text-[#64748b]">Evolução monitorada em tempo real.</p>
                   </div>
@@ -141,7 +141,7 @@ export default function LandingPage() {
                       <span className="text-amber-600">IA</span>
                     </div>
                     <div className="h-2 rounded-full bg-slate-100">
-                      <div className="h-2 w-[74%] rounded-full bg-[#059669]" />
+                      <div className="h-2 w-[74%] rounded-full bg-primary" />
                     </div>
                   </div>
                 </div>
@@ -153,13 +153,13 @@ export default function LandingPage() {
         <section id="recursos" className="py-10 sm:py-14 lg:py-20">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="text-center">
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#059669] sm:text-sm">Recursos</p>
+              <p className="text-xs font-semibold uppercase tracking-widest text-primary sm:text-sm">Recursos</p>
               <h2 className="mt-3 text-2xl font-bold tracking-tight text-[#1e293b] sm:text-3xl md:text-4xl">Clareza visual e decisões melhores</h2>
             </div>
             <div className="mt-8 grid gap-4 sm:mt-10 sm:gap-6 md:grid-cols-3">
               {features.map((feature) => (
                 <article key={feature.title} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-                  <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-lg bg-slate-50 text-[#059669]">
+                  <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-lg bg-slate-50 text-primary">
                     <feature.icon className="h-5 w-5" />
                   </div>
                   <h3 className="text-base font-bold text-[#1e293b]">{feature.title}</h3>
@@ -187,7 +187,7 @@ export default function LandingPage() {
         <section id="depoimentos" className="pb-14 sm:pb-20">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="text-center">
-              <p className="text-xs font-semibold uppercase tracking-widest text-[#059669] sm:text-sm">Depoimentos</p>
+              <p className="text-xs font-semibold uppercase tracking-widest text-primary sm:text-sm">Depoimentos</p>
               <h2 className="mt-3 text-2xl font-bold tracking-tight text-[#1e293b] sm:text-3xl md:text-4xl">
                 O que nossos usuários dizem
               </h2>

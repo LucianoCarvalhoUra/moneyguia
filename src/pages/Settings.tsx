@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { User, Shield, Loader2, Bell, Bot, Sparkles, CalendarClock, Mail, Send } from 'lucide-react';
+import { User, Shield, Loader2, Bell, Bot, Sparkles, CalendarClock, Mail, Send, Palette, Check } from 'lucide-react';
 import UnifiedCategoryManager from '../components/settings/UnifiedCategoryManager';
 import EmailSmtpSettings from '@/components/settings/EmailSmtpSettings';
 import NotificationAlertsSettings from '@/components/settings/NotificationAlertsSettings';
@@ -25,6 +25,7 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { Lock } from 'lucide-react';
 import { APP_VERSION, LAST_UPDATE } from '@/config/version';
+import { COLOR_PRESETS, getSavedBrandColor, saveBrandColor } from '@/lib/colorTheme';
 
 interface Profile {
   name: string;
@@ -48,6 +49,11 @@ export default function Settings() {
   const [sendMinute, setSendMinute] = useState(0);
   const [isSavingEmail, setIsSavingEmail] = useState(false);
   const [isSendingTest, setIsSendingTest] = useState(false);
+  const [brandColor, setBrandColor] = useState(getSavedBrandColor);
+
+  const handleBrandColorChange = (color: string) => {
+    setBrandColor(saveBrandColor(color));
+  };
 
   useEffect(() => {
     if (user?.id) {
@@ -310,6 +316,60 @@ export default function Settings() {
               </div>
             </>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Palette className="h-5 w-5 text-primary" />
+            Cor do site
+          </CardTitle>
+          <CardDescription>Escolha uma cor para aplicar em toda a interface. A preferência fica salva neste computador.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {COLOR_PRESETS.map((preset) => {
+              const selected = brandColor.toLowerCase() === preset.value;
+              return (
+                <button
+                  key={preset.value}
+                  type="button"
+                  aria-label={`Usar tema ${preset.name}`}
+                  aria-pressed={selected}
+                  title={preset.name}
+                  onClick={() => handleBrandColorChange(preset.value)}
+                  className={cn(
+                    'flex min-h-10 items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors',
+                    selected ? 'border-primary bg-primary/5 text-foreground' : 'border-border hover:bg-muted',
+                  )}
+                >
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full" style={{ backgroundColor: preset.value }}>
+                    {selected && <Check className="h-3 w-3 text-white" />}
+                  </span>
+                  {preset.name}
+                </button>
+              );
+            })}
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-sm transition-colors hover:bg-muted">
+              <input
+                type="color"
+                value={brandColor}
+                aria-label="Escolher cor personalizada"
+                onChange={(event) => handleBrandColorChange(event.target.value)}
+                className="h-6 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
+              />
+              Personalizada
+            </label>
+          </div>
+          <div className="flex items-center gap-3 rounded-md bg-muted/50 p-3">
+            <span className="h-8 w-8 rounded-md" style={{ backgroundColor: brandColor }} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">Pré-visualização</p>
+              <p className="text-xs text-muted-foreground">A cor escolhida atualiza navegação, botões e destaques.</p>
+            </div>
+            <Button type="button" size="sm" className="bg-primary text-primary-foreground">Ação principal</Button>
+          </div>
         </CardContent>
       </Card>
 

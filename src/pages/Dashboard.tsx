@@ -369,7 +369,7 @@ export default function Dashboard() {
           <h1 className="text-2xl font-bold text-foreground">Dashboard</h1>
           <p className="text-muted-foreground">Visão geral do seu orçamento</p>
         </div>
-        <Button className="bg-[#059669] text-white shadow-sm hover:bg-[#047857]" onClick={() => setFormOpen(true)}>
+        <Button className="bg-primary text-primary-foreground shadow-sm hover:bg-primary/90" onClick={() => setFormOpen(true)}>
           <Plus className="w-4 h-4 mr-2" />
           Nova Despesa
         </Button>

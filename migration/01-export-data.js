@@ -12,12 +12,15 @@
  * Resultado: migration/exported-data.json (NÃO commite este arquivo!)
  */
 
-const fs = require('fs');
+import fs from 'node:fs';
 
-// ─── CONFIGURAR AQUI ──────────────────────────────────────────────────────────
 const OLD_URL = 'https://uuirvevhvjvnubihnstz.supabase.co';
-const OLD_SERVICE_ROLE_KEY = 'COLE_AQUI_O_SERVICE_ROLE_KEY_DO_PROJETO_ATUAL';
-// ─────────────────────────────────────────────────────────────────────────────
+const OLD_SERVICE_ROLE_KEY = process.env.OLD_SUPABASE_SERVICE_ROLE_KEY;
+
+if (!OLD_SERVICE_ROLE_KEY) {
+  console.error('Defina a variável OLD_SUPABASE_SERVICE_ROLE_KEY antes de exportar.');
+  process.exit(1);
+}
 
 // Ordem respeitando dependências de FK
 const TABLES = [

@@ -33,27 +33,149 @@ Deno.serve(async (req: Request) => {
     });
     const { data: { user: caller }, error: authError } = await anonClient.auth.getUser();
 
-    // Verifica se o usuário é admin consultando a tabela profiles
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('is_admin')
-      .eq('id', caller?.id)
-      .single();
-
-    if (authError || !caller || !profile?.is_admin) {
-      return new Response(JSON.stringify({ error: "Acesso negado" }), {
-        status: 403,
+    if (authError || !caller) {
+      return new Response(JSON.stringify({ error: "Não autorizado" }), {
+        status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     const { action, ...body } = await req.json();
 
+    if (action === "complete_temporary_password") {
+      const { data: authUserResult, error: getUserError } = await supabase.auth.admin.getUserById(caller.id);
+      if (getUserError) throw getUserError;
+
+      const authUser = authUserResult.user;
+      if (!authUser?.app_metadata?.must_change_password) {
+        return new Response(JSON.stringify({ error: "Nenhuma troca obrigatória está pendente" }), {
+          status: 409,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const { error: clearFlagError } = await supabase.auth.admin.updateUserById(caller.id, {
+        app_metadata: { ...authUser.app_metadata, must_change_password: false },
+      });
+      if (clearFlagError) throw clearFlagError;
+
+      return new Response(JSON.stringify({ success: true }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Admin authorization is based on the protected profile flag.
+    const { data: profiles, error: profileError } = await supabase
+      .from('profiles')
+      .select('is_admin')
+      .or(`id.eq.${caller.id},user_id.eq.${caller.id}`);
+
+    if (profileError) throw profileError;
+    if (!profiles?.some((profile: { is_admin: boolean | null }) => profile.is_admin)) {
+      return new Response(JSON.stringify({ error: "Acesso negado" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    if (action === "set_temporary_password") {
+      const { user_id } = body;
+      if (!user_id || user_id === caller.id) {
+        return new Response(JSON.stringify({ error: "Selecione outro usuário cadastrado" }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const { data: targetProfile, error: profileLookupError } = await supabase
+        .from("profiles")
+        .select("id, user_id, name, email")
+        .eq("user_id", user_id)
+        .maybeSingle();
+
+      if (profileLookupError) throw profileLookupError;
+      if (!targetProfile?.email) {
+        return new Response(JSON.stringify({ error: "Perfil sem e-mail válido para criar o acesso" }), {
+          status: 404,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+      const randomBytes = crypto.getRandomValues(new Uint8Array(18));
+      const temporaryPassword = `A${Array.from(randomBytes, (byte) => alphabet[byte % alphabet.length]).join("")}a9!`;
+      const { data: targetResult, error: targetError } = await supabase.auth.admin.getUserById(user_id);
+      let targetAuthUser = targetResult?.user || null;
+
+      if (targetError && targetError.status !== 404) throw targetError;
+
+      if (!targetAuthUser) {
+        const authUsers: any[] = [];
+        const pageSize = 1000;
+        for (let page = 1; ; page += 1) {
+          const { data: authPage, error: authListError } = await supabase.auth.admin.listUsers({ page, perPage: pageSize });
+          if (authListError) throw authListError;
+          const pageUsers = authPage?.users || [];
+          authUsers.push(...pageUsers);
+          if (pageUsers.length < pageSize) break;
+        }
+        const emailMatch = authUsers.find((authUser: any) => authUser.email?.toLowerCase() === targetProfile.email.toLowerCase());
+
+        if (emailMatch) {
+          return new Response(JSON.stringify({ error: "Este e-mail já tem outra conta Auth. Não criei outro acesso para evitar separar os dados entre UUIDs." }), {
+            status: 409,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        const { data: created, error: createError } = await supabase.auth.admin.createUser({
+          id: user_id,
+          email: targetProfile.email,
+          password: temporaryPassword,
+          email_confirm: true,
+          user_metadata: { name: targetProfile.name || targetProfile.email.split("@")[0] },
+          app_metadata: { must_change_password: true },
+        });
+
+        if (createError) {
+          return new Response(JSON.stringify({ error: `Não foi possível criar a conta Auth: ${createError.message}` }), {
+            status: createError.status || 400,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        targetAuthUser = created.user;
+      }
+
+      if (targetAuthUser) {
+        const { error: updatePasswordError } = await supabase.auth.admin.updateUserById(user_id, {
+          password: temporaryPassword,
+          app_metadata: {
+            ...targetAuthUser.app_metadata,
+            must_change_password: true,
+          },
+        });
+        if (updatePasswordError) throw updatePasswordError;
+      }
+
+      return new Response(JSON.stringify({ success: true, temporary_password: temporaryPassword }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     if (action === "list_users") {
-      // Get all profiles
+      const authUsers: any[] = [];
+      const pageSize = 1000;
+      for (let page = 1; ; page += 1) {
+        const { data: authPage, error: authListError } = await supabase.auth.admin.listUsers({ page, perPage: pageSize });
+        if (authListError) throw authListError;
+        const pageUsers = authPage?.users || [];
+        authUsers.push(...pageUsers);
+        if (pageUsers.length < pageSize) break;
+      }
+
       const { data: profiles, error: profilesError } = await supabase
         .from("profiles")
-        .select("user_id, name, email, created_at, lgpd_accepted_at")
+        .select("id, user_id, name, email, created_at, lgpd_accepted_at, is_admin")
         .order("created_at", { ascending: false });
 
       if (profilesError) throw profilesError;
@@ -86,19 +208,60 @@ Deno.serve(async (req: Request) => {
         }
       });
 
-      const users = (profiles || []).map((p: any) => ({
-        user_id: p.user_id,
-        name: p.name,
-        email: p.email,
-        created_at: p.created_at,
-        lgpd_accepted_at: p.lgpd_accepted_at || null,
-        current_plan_type: subsMap[p.user_id]?.subscription_plans?.plan_type || "free",
-        current_plan_name: subsMap[p.user_id]?.subscription_plans?.name || "Gratuito",
-        subscription_status: subsMap[p.user_id]?.status || null,
-        current_billing_cycle: subsMap[p.user_id]?.billing_cycle || null,
-        current_starts_at: subsMap[p.user_id]?.starts_at || null,
-        current_expires_at: subsMap[p.user_id]?.expires_at || null,
-      }));
+      const profileByUserId = new Map<string, any>();
+      (profiles || []).forEach((profile: any) => {
+        if (profile.user_id) profileByUserId.set(profile.user_id, profile);
+      });
+
+      const authUserIds = new Set(authUsers.map((authUser) => authUser.id));
+      (profiles || []).forEach((profile: any) => {
+        if (profile.id && authUserIds.has(profile.id) && !profileByUserId.has(profile.id)) {
+          profileByUserId.set(profile.id, profile);
+        }
+      });
+
+      const users = authUsers.map((authUser: any) => {
+        const profile = profileByUserId.get(authUser.id);
+        const subscription = subsMap[authUser.id];
+        return {
+          user_id: authUser.id,
+          has_auth_account: true,
+          name: profile?.name || authUser.user_metadata?.name || authUser.email?.split("@")[0] || "Sem nome",
+          email: authUser.email || profile?.email || "",
+          created_at: profile?.created_at || authUser.created_at,
+          is_admin: profile?.is_admin || false,
+          lgpd_accepted_at: profile?.lgpd_accepted_at || null,
+          current_plan_type: subscription?.subscription_plans?.plan_type || "free",
+          current_plan_name: subscription?.subscription_plans?.name || "Gratuito",
+          subscription_status: subscription?.status || null,
+          current_billing_cycle: subscription?.billing_cycle || null,
+          current_starts_at: subscription?.starts_at || null,
+          current_expires_at: subscription?.expires_at || null,
+        };
+      });
+
+      const orphanProfiles = (profiles || []).filter((profile: any) =>
+        !authUserIds.has(profile.user_id) && !authUserIds.has(profile.id)
+      );
+      orphanProfiles.forEach((profile: any) => {
+        const profileUserId = profile.user_id || profile.id;
+        const subscription = subsMap[profileUserId];
+        users.push({
+          user_id: profileUserId,
+          has_auth_account: false,
+          name: profile.name || "Sem nome",
+          email: profile.email || "",
+          created_at: profile.created_at,
+          is_admin: profile.is_admin || false,
+          lgpd_accepted_at: profile.lgpd_accepted_at || null,
+          current_plan_type: subscription?.subscription_plans?.plan_type || "free",
+          current_plan_name: subscription?.subscription_plans?.name || "Gratuito",
+          subscription_status: subscription?.status || null,
+          current_billing_cycle: subscription?.billing_cycle || null,
+          current_starts_at: subscription?.starts_at || null,
+          current_expires_at: subscription?.expires_at || null,
+        });
+      });
 
       return new Response(JSON.stringify({ users, plans }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },

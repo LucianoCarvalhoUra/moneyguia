@@ -17,12 +17,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { RecurrenceScopeDialog } from '@/components/RecurrenceScopeDialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { cn } from '@/lib/utils';
 import { Expense, PaymentMethod } from '@/types/finance';
-import { Loader2, Trash2, Calendar, CalendarClock, CalendarDays, Lock, FileText, Tag, CreditCard, Repeat, Settings2 } from 'lucide-react';
+import { Loader2, Trash2, Calendar, CalendarClock, CalendarDays, FileText, Tag, CreditCard, Repeat, Settings2 } from 'lucide-react';
 import { CalculatorPopover } from '@/components/ui/calculator-popover';
 import { toast } from 'sonner';
 import { addMonths, format } from 'date-fns';
@@ -39,9 +40,8 @@ interface ExpenseFormProps {
 
 export default function ExpenseForm({ open, onOpenChange, expense, initialData }: ExpenseFormProps) {
   const navigate = useNavigate();
-  const { hasFeatureAccess, subscriptionPlan, user } = useAuth();
+  const { subscriptionPlan, user } = useAuth();
   const { refreshData, categories, subcategories, accounts, cards, removeExpense, addCategory, addSubcategory } = useFinance();
-  const canUseExtraControl = hasFeatureAccess('extra_control');
   const recurrencePlanLimit = getPlanLimit(subscriptionPlan as string);
   const ADD_CATEGORY_OPTION = '__add_new_category__';
   const ADD_SUBCATEGORY_OPTION = '__add_new_subcategory__';
@@ -505,7 +505,7 @@ export default function ExpenseForm({ open, onOpenChange, expense, initialData }
         is_paid: isPaid,
         is_recurring: isRecurring,
         installments: isRecurring ? parseInt(installments) : null,
-        exclude_from_calculations: canUseExtraControl ? excludeFromCalculations : false,
+        exclude_from_calculations: excludeFromCalculations,
         observation: observation || null,
         is_scheduled: isScheduled,
         scheduled_date: isScheduled && scheduledDate ? `${scheduledDate}T12:00:00` : null,
@@ -914,10 +914,9 @@ export default function ExpenseForm({ open, onOpenChange, expense, initialData }
             <div className="border-t border-border/40" />
 
              {/* Apenas controle visual */}
-             <div className={cn("flex items-center gap-3", !canUseExtraControl && "opacity-40")}>
-               <Switch id="visual-control" checked={excludeFromCalculations} onCheckedChange={setExcludeFromCalculations} disabled={!canUseExtraControl && !expense} />
+             <div className="flex items-center gap-3">
+               <Switch id="visual-control" checked={excludeFromCalculations} onCheckedChange={setExcludeFromCalculations} />
                <Label htmlFor="visual-control" className="flex items-center gap-2 cursor-pointer text-sm font-medium">
-                 {!canUseExtraControl && !expense && <Lock className="w-3.5 h-3.5 text-muted-foreground" />}
                  Apenas controle visual
                </Label>
              </div>
@@ -972,37 +971,12 @@ export default function ExpenseForm({ open, onOpenChange, expense, initialData }
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={scopeDialogOpen} onOpenChange={setScopeDialogOpen}>
-        <AlertDialogContent className="max-w-xs p-4 gap-3">
-          <AlertDialogHeader className="space-y-1">
-            <AlertDialogTitle className="text-base">Atualizar recorrência</AlertDialogTitle>
-            <AlertDialogDescription className="text-xs">
-              O status de pagamento continua individual em cada parcela.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="flex flex-col gap-1.5">
-            {([
-              ['single', 'Apenas esta'],
-              ['future', 'Esta e próximas'],
-              ['past', 'Esta e anteriores'],
-              ['all', 'Todas'],
-            ] as const).map(([scope, label]) => (
-              <Button
-                key={scope}
-                variant="outline"
-                size="sm"
-                className="justify-start h-9 text-sm"
-                onClick={() => handleRecurrenceUpdate(scope)}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-          <AlertDialogFooter className="mt-1">
-            <AlertDialogCancel className="h-8 text-xs w-full">Cancelar</AlertDialogCancel>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <RecurrenceScopeDialog
+        open={scopeDialogOpen}
+        onOpenChange={setScopeDialogOpen}
+        onSelect={handleRecurrenceUpdate}
+        description="O status de pagamento continua individual em cada parcela."
+      />
 
 
       <AlertDialog open={deleteScopeDialogOpen} onOpenChange={setDeleteScopeDialogOpen}>

@@ -2,7 +2,7 @@
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, HashRouter, Routes, Route, Navigate } from "react-router-dom";
 import { useEffect, useRef } from "react";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { FinanceProvider } from "@/contexts/FinanceContext";
@@ -33,6 +33,7 @@ import AdminPrices from "./pages/AdminPrices";
 import AdminCoupons from "./pages/AdminCoupons";
 import TermsOfUse from "./pages/TermsOfUse";
 import PrivacyPolicy from "./pages/PrivacyPolicy";
+import ForcePasswordChange from "./pages/ForcePasswordChange";
 import { APP_VERSION } from "@/config/version";
 
 const queryClient = new QueryClient({
@@ -50,7 +51,7 @@ function ProtectedRoute({
   children: React.ReactNode;
   requiredFeature?: "ai_classification" | "advanced_reports" | "extra_control";
 }) {
-  const { isAuthenticated, isLoading, subscriptionPlan, subscriptionStatus, hasFeatureAccess } = useAuth();
+  const { isAuthenticated, isLoading, mustChangePassword, subscriptionStatus, hasFeatureAccess } = useAuth();
 
   if (isLoading) {
     return (
@@ -66,8 +67,12 @@ function ProtectedRoute({
     return <Navigate to="/auth" replace />;
   }
 
-  // Bloqueia acesso se não tiver plano pago ativo (Premium ou Total)
-  if (subscriptionPlan === 'free' || subscriptionStatus !== 'active') {
+  if (mustChangePassword) {
+    return <Navigate to="/force-password-change" replace />;
+  }
+
+  // Free and trial users can access core pages; inactive subscriptions remain blocked.
+  if (subscriptionStatus !== 'active' && subscriptionStatus !== 'trial') {
     return <Navigate to="/planos" replace />;
   }
 
@@ -79,7 +84,7 @@ function ProtectedRoute({
 }
 
 function AuthRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, mustChangePassword } = useAuth();
 
   if (isLoading) {
     return (
@@ -92,14 +97,14 @@ function AuthRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={mustChangePassword ? "/force-password-change" : "/dashboard"} replace />;
   }
 
   return <>{children}</>;
 }
 
 function AdminRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading, isAdmin, isRoleLoading } = useAuth();
+  const { isAuthenticated, isLoading, mustChangePassword, isAdmin, isRoleLoading } = useAuth();
 
   if (isLoading || isRoleLoading) {
     return (
@@ -115,9 +120,12 @@ function AdminRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to="/auth" replace />;
   }
 
+  if (mustChangePassword) {
+    return <Navigate to="/force-password-change" replace />;
+  }
+
   if (!isAdmin) {
-    console.warn('Acesso seria negado, mas forcei a exibição para teste');
-    // return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/dashboard" replace />;
   }
 
   return <Layout>{children}</Layout>;
@@ -127,6 +135,7 @@ const AppRoutes = () => (
   <Routes>
     <Route path="/auth" element={<AuthRoute><Auth /></AuthRoute>} />
     <Route path="/login" element={<AuthRoute><Auth /></AuthRoute>} />
+    <Route path="/force-password-change" element={<ForcePasswordChange />} />
     <Route path="/" element={<LandingPage />} />
     <Route path="/home" element={<LandingPage />} />
     <Route path="/planos" element={<Planos />} />
@@ -146,12 +155,15 @@ const AppRoutes = () => (
     <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
     <Route path="/subscription" element={<ProtectedRoute><MySubscription /></ProtectedRoute>} />
     <Route path="/admin" element={<AdminRoute><Admin /></AdminRoute>} />
+    <Route path="/admin/prices" element={<AdminRoute><AdminPrices /></AdminRoute>} />
     <Route path="/admin/csat" element={<AdminRoute><AdminCsat /></AdminRoute>} />
     <Route path="/admin/coupons" element={<AdminRoute><AdminCoupons /></AdminRoute>} />
     <Route path="/reset-password" element={<ResetPassword />} />
     <Route path="*" element={<NotFound />} />
   </Routes>
 );
+
+const AppRouter = window.location.protocol === "file:" ? HashRouter : BrowserRouter;
 
 const App = () => {
   const hasLoggedVersion = useRef(false);
@@ -179,7 +191,7 @@ const App = () => {
               },
             }}
           />
-          <BrowserRouter>
+          <AppRouter>
             <AuthProvider>
               <FinanceProvider>
                 <IncomeProvider>
@@ -189,7 +201,7 @@ const App = () => {
                 </IncomeProvider>
               </FinanceProvider>
             </AuthProvider>
-          </BrowserRouter>
+          </AppRouter>
         </div>
       </TooltipProvider>
     </QueryClientProvider>

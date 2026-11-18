@@ -1,4 +1,4 @@
-project_id = "uuirvevhvjvnubihnstz"
+project_id = "pihpdvtrhmfwpyqjlfup"
 
 [functions.password-reset-otp]
 verify_jwt = false

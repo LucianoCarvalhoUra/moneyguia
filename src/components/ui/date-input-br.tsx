@@ -1,5 +1,9 @@
 import * as React from "react";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { CalendarDays } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -19,6 +23,22 @@ function isoToBr(iso?: string) {
   const [y, m, d] = iso.split("T")[0].split("-");
   if (!y || !m || !d) return "";
   return `${d}/${m}/${y}`;
+}
+
+function isoToDate(iso?: string) {
+  if (!iso) return undefined;
+  const [year, month, day] = iso.split("T")[0].split("-").map(Number);
+  if (!year || !month || !day) return undefined;
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return undefined;
+  return date;
+}
+
+function dateToIso(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
 function brToIso(br: string) {
@@ -59,10 +79,12 @@ function caretForDigits(masked: string, n: number) {
 }
 
 export const DateInputBR = React.forwardRef<HTMLInputElement, DateInputBRProps>(
-  ({ value, onChange, className, ...props }, ref) => {
+  ({ value, onChange, onClick, className, disabled, ...props }, ref) => {
     const innerRef = React.useRef<HTMLInputElement | null>(null);
     const caretRef = React.useRef<number | null>(null);
     const [text, setText] = React.useState(() => isoToBr(value));
+    const [calendarOpen, setCalendarOpen] = React.useState(false);
+    const selectedDate = isoToDate(value);
 
     const setRefs = (node: HTMLInputElement | null) => {
       innerRef.current = node;
@@ -106,18 +128,54 @@ export const DateInputBR = React.forwardRef<HTMLInputElement, DateInputBRProps>(
     };
 
     return (
-      <Input
-        ref={setRefs}
-        type="text"
-        inputMode="numeric"
-        placeholder="dd/mm/aaaa"
-        maxLength={10}
-        {...props}
-        value={text}
-        onChange={handleChange}
-        onBlur={handleBlur}
-        className={cn(className)}
-      />
+      <div className="relative flex w-full items-center">
+        <Input
+          ref={setRefs}
+          type="text"
+          inputMode="numeric"
+          placeholder="dd/mm/aaaa"
+          maxLength={10}
+          {...props}
+          disabled={disabled}
+          value={text}
+          onChange={handleChange}
+          onBlur={handleBlur}
+          onClick={(event) => {
+            onClick?.(event);
+            if (!disabled) setCalendarOpen(true);
+          }}
+          className={cn("pr-10", className)}
+        />
+        <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={disabled}
+              aria-label="Abrir calendário"
+              className="absolute right-1 h-8 w-8 text-muted-foreground hover:bg-primary/10 hover:text-primary"
+            >
+              <CalendarDays className="h-4 w-4" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" side="bottom" sideOffset={6} className="w-auto p-0">
+            <Calendar
+              mode="single"
+              selected={selectedDate}
+              defaultMonth={selectedDate || new Date()}
+              onSelect={(date) => {
+                if (!date) return;
+                const iso = dateToIso(date);
+                setText(isoToBr(iso));
+                onChange?.(iso);
+                setCalendarOpen(false);
+              }}
+              initialFocus
+            />
+          </PopoverContent>
+        </Popover>
+      </div>
     );
   }
 );

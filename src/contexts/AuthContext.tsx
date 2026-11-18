@@ -43,6 +43,7 @@ interface AuthContextType {
   isProfileLoading: boolean;
   isRoleLoading: boolean;
   isAdmin: boolean;
+  mustChangePassword: boolean;
   userRole: string | null;
   subscriptionPlan: SubscriptionPlan;
   subscriptionStatus: SubscriptionStatus;
@@ -50,6 +51,7 @@ interface AuthContextType {
   isSubscriptionValid: boolean;
   hasFeatureAccess: (feature: FeatureKey) => boolean;
   refreshProfile: () => Promise<void>;
+  refreshAuthUser: () => Promise<void>;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   register: (name: string, email: string, password: string) => Promise<{ success: boolean; error?: string; userId?: string }>;
   logout: () => Promise<void>;
@@ -94,10 +96,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const hasFeatureAccess = useCallback(
     (feature: FeatureKey) => {
+      if (feature === 'extra_control') {
+        return true;
+      }
       if (feature === 'ai_classification' || feature === 'visual_edit') {
         return subscriptionPlan === 'total';
       }
-      if (feature === 'advanced_reports' || feature === 'extra_control') {
+      if (feature === 'advanced_reports') {
         return subscriptionPlan === 'premium' || subscriptionPlan === 'total';
       }
       return false;
@@ -121,23 +126,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isFetchingRoleRef.current = false;
   }, []);
 
-  const getRoleCacheKey = useCallback((userId: string) => `auth_role_cache:${userId}`, []);
-
   const loadUserRole = useCallback(async (userId: string, email?: string | null, force = false) => {
     if (!userId) return;
     if (isFetchingRoleRef.current) return;
     if (!force && loadedRoleUserIdRef.current === userId) return;
-
-    // Sempre consultar a tabela user_roles - sem fallback por email
-    const cachedRole = localStorage.getItem(getRoleCacheKey(userId));
-    if (cachedRole && !force) {
-      setUserRole(cachedRole);
-      setIsAdmin(cachedRole === 'admin');
-      setIsRoleLoading(false);
-      loadedRoleUserIdRef.current = userId;
-      console.log('[Sistema] Permissões carregadas com sucesso.');
-      return;
-    }
 
     isFetchingRoleRef.current = true;
     // Só ativa o estado de carregamento se ainda não tivermos a role OU se for um refresh forçado
@@ -146,17 +138,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     try {
       const { data, error } = await supabase
-        .from('user_roles')
-        .select('role')
+        .from('profiles')
+        .select('is_admin')
         .eq('user_id', userId)
         .maybeSingle();
 
       if (error) throw error;
 
-      const resolvedRole = data?.role === 'admin' ? 'admin' : 'user';
+      const resolvedRole = data?.is_admin ? 'admin' : 'user';
       setUserRole(resolvedRole);
       setIsAdmin(resolvedRole === 'admin');
-      localStorage.setItem(getRoleCacheKey(userId), resolvedRole);
       loadedRoleUserIdRef.current = userId;
       console.log('[Sistema] Permissões carregadas com sucesso.');
     } catch (error: any) {
@@ -170,13 +161,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       setUserRole('user');
       setIsAdmin(false);
-      localStorage.setItem(getRoleCacheKey(userId), 'user');
       loadedRoleUserIdRef.current = userId;
     } finally {
       isFetchingRoleRef.current = false;
       setIsRoleLoading(false);
     }
-  }, [getRoleCacheKey, userRole]);
+  }, [userRole]);
 
   const applyDefaultProfile = useCallback(() => {
     const defaults = getDefaultProfileState();
@@ -283,6 +273,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!user?.id) return;
     await loadProfile(user.id, true);
   }, [user?.id, loadProfile]);
+
+  const refreshAuthUser = useCallback(async () => {
+    const { data, error } = await supabase.auth.getUser();
+    if (!error && data.user) setUser(data.user);
+  }, []);
 
   const createProfileIfNotExists = useCallback(async (authUser: User) => {
     const { data: existingProfile, error: existingProfileError } = await supabase
@@ -554,6 +549,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isProfileLoading,
       isRoleLoading,
       isAdmin,
+      mustChangePassword: Boolean(user?.app_metadata?.must_change_password),
       userRole,
       subscriptionPlan,
       subscriptionStatus,
@@ -561,6 +557,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isSubscriptionValid: subscriptionStatus === 'active' || subscriptionStatus === 'trial',
       hasFeatureAccess,
       refreshProfile,
+      refreshAuthUser,
       login,
       register,
       logout,
@@ -575,12 +572,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isProfileLoading,
       isRoleLoading,
       isAdmin,
+      user?.app_metadata?.must_change_password,
       userRole,
       subscriptionPlan,
       subscriptionStatus,
       subscriptionEndDate,
       hasFeatureAccess,
       refreshProfile,
+      refreshAuthUser,
       sendPasswordRecoveryCode,
       verifyPasswordRecoveryCode,
       resetPasswordWithRecoveryCode,

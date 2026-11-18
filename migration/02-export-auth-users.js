@@ -15,12 +15,15 @@
  * Resultado: migration/exported-auth-users.json
  */
 
-const fs = require('fs');
+import fs from 'node:fs';
 
-// ─── CONFIGURAR AQUI ──────────────────────────────────────────────────────────
-const SUPABASE_ACCESS_TOKEN = 'COLE_AQUI_O_ACCESS_TOKEN_DA_SUA_CONTA';
+const SUPABASE_ACCESS_TOKEN = process.env.SUPABASE_ACCESS_TOKEN;
 const PROJECT_REF = 'uuirvevhvjvnubihnstz'; // projeto atual (Lovable)
-// ─────────────────────────────────────────────────────────────────────────────
+
+if (!SUPABASE_ACCESS_TOKEN) {
+  console.error('Defina a variável SUPABASE_ACCESS_TOKEN antes de exportar.');
+  process.exit(1);
+}
 
 async function exportAuthUsers() {
   console.log('🚀 Exportando usuários de auth...\n');

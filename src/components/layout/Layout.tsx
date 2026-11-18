@@ -90,7 +90,7 @@ export default function Layout({ children }: LayoutProps) {
   return (
     <>
       <SidebarProvider defaultOpen={!isMobile}>
-        <div className="min-h-screen flex w-full overflow-x-hidden bg-background text-foreground">
+        <div className="app-safe-area min-h-screen flex w-full overflow-x-hidden bg-background text-foreground">
           <AppSidebar />
           <div className="flex-1 flex min-w-0 flex-col overflow-x-hidden transition-all duration-300">
             <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-border bg-background/95 px-4 backdrop-blur-sm lg:px-6">

@@ -91,3 +91,108 @@
   }
 
 }
+
+.app-safe-area {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (max-width: 767px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+html[data-brand-color="custom"] .text-emerald-400,
+html[data-brand-color="custom"] .text-emerald-500,
+html[data-brand-color="custom"] .text-emerald-600,
+html[data-brand-color="custom"] .text-emerald-700 {
+  color: hsl(var(--brand-600)) !important;
+}
+
+html[data-brand-color="custom"] .bg-emerald-50,
+html[data-brand-color="custom"] .bg-emerald-100 {
+  background-color: hsl(var(--brand-50)) !important;
+}
+
+html[data-brand-color="custom"] .bg-emerald-500,
+html[data-brand-color="custom"] .bg-emerald-600,
+html[data-brand-color="custom"] .bg-emerald-700 {
+  background-color: hsl(var(--brand-600)) !important;
+  color: hsl(var(--brand-primary-foreground)) !important;
+}
+
+html[data-brand-color="custom"] .border-emerald-100,
+html[data-brand-color="custom"] .border-emerald-200,
+html[data-brand-color="custom"] .border-emerald-300,
+html[data-brand-color="custom"] .border-emerald-500 {
+  border-color: hsl(var(--brand-200)) !important;
+}
+
+html[data-brand-color="custom"] [class~="bg-emerald-50/40"],
+html[data-brand-color="custom"] [class~="bg-emerald-50/50"],
+html[data-brand-color="custom"] [class~="bg-emerald-50/60"],
+html[data-brand-color="custom"] [class~="bg-emerald-50/70"],
+html[data-brand-color="custom"] [class~="bg-emerald-500/10"],
+html[data-brand-color="custom"] [class~="bg-emerald-500/20"] {
+  background-color: hsl(var(--brand-100) / 0.5) !important;
+}
+
+html[data-brand-color="custom"] [class~="border-emerald-200/60"],
+html[data-brand-color="custom"] [class~="border-emerald-500/20"],
+html[data-brand-color="custom"] [class~="border-emerald-500/30"] {
+  border-color: hsl(var(--brand-300) / 0.6) !important;
+}
+
+html[data-brand-color="custom"] [class~="hover:bg-emerald-600"]:hover,
+html[data-brand-color="custom"] [class~="hover:bg-emerald-700"]:hover {
+  background-color: hsl(var(--brand-700)) !important;
+}
+
+html[data-brand-color="custom"] [class~="hover:text-emerald-600"]:hover,
+html[data-brand-color="custom"] [class~="hover:text-emerald-700"]:hover {
+  color: hsl(var(--brand-700)) !important;
+}
+
+html[data-brand-color="custom"] [class~="hover:border-emerald-200"]:hover {
+  border-color: hsl(var(--brand-300)) !important;
+}
+
+html[data-brand-color="custom"] [class~="focus:ring-emerald-200"]:focus,
+html[data-brand-color="custom"] [class~="focus:border-emerald-400"]:focus {
+  --tw-ring-color: hsl(var(--brand-300) / 0.5) !important;
+  border-color: hsl(var(--brand-400)) !important;
+}
+
+html[data-brand-color="custom"] [class~="accent-emerald-600"] {
+  accent-color: hsl(var(--brand-600)) !important;
+}
+
+html[data-brand-color="custom"] .calendar-theme .calendar-nav-button:hover,
+html[data-brand-color="custom"] .calendar-theme .calendar-day:hover:not([disabled]) {
+  background-color: hsl(var(--primary) / 0.1) !important;
+  color: hsl(var(--primary)) !important;
+}
+
+html[data-brand-color="custom"] .calendar-theme .calendar-selected-day,
+html[data-brand-color="custom"] .calendar-theme .calendar-selected-day:hover,
+html[data-brand-color="custom"] .calendar-theme .calendar-selected-day:focus {
+  background-color: hsl(var(--primary)) !important;
+  color: hsl(var(--primary-foreground)) !important;
+}
+
+html[data-brand-color="custom"] .calendar-theme .calendar-today-day:not(.calendar-selected-day) {
+  background-color: hsl(var(--primary) / 0.12) !important;
+  color: hsl(var(--primary)) !important;
+  font-weight: 600;
+}
+
+html[data-brand-color="custom"] .calendar-theme .calendar-range-middle,
+html[data-brand-color="custom"] .calendar-theme .calendar-cell:has([aria-selected]) {
+  background-color: hsl(var(--primary) / 0.1) !important;
+  color: hsl(var(--primary)) !important;
+}

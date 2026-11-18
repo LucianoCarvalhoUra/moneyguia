@@ -1,3 +1,4 @@
+import { Shield, Users, Search, Loader2, Crown, Check, Trash2, AlertTriangle, Info, Mail, Ticket, ArrowRight, KeyRound, Copy, DollarSign } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useAuth, useAuth as useAuthContext } from "@/contexts/AuthContext";
 import { supabase } from "../lib/supabase";
@@ -23,10 +24,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFooter,
 } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
-import { Shield, Users, Search, Loader2, Crown, Check, Trash2, AlertTriangle, Info, Mail, Ticket, ArrowRight } from "lucide-react";
 import { Navigate, useNavigate, useLocation } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,7 @@ import { ptBR } from "date-fns/locale";
 
 interface UserInfo {
   user_id: string;
+  has_auth_account?: boolean;
   name: string;
   email: string;
   created_at: string;
@@ -62,6 +64,42 @@ const planBadgeColors: Record<string, string> = {
   premium: "bg-amber-100 text-amber-700",
 };
 
+const formatPlanUpdateError = async (error: unknown) => {
+  const functionError = error as { context?: Response; message?: string };
+  const response = functionError?.context;
+  const details = response ? await response.clone().json().catch(() => null) : null;
+  const responseMessage =
+    typeof details?.error === "string"
+      ? details.error
+      : typeof details?.message === "string"
+        ? details.message
+        : functionError?.message;
+  const safeMessage = (responseMessage || "Erro inesperado.")
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[credencial ocultada]")
+    .replace(/\b(?:sb_secret|sb_publishable)_[A-Za-z0-9_-]+\b/g, "[credencial ocultada]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [credencial ocultada]");
+
+  let projectRef = "";
+  if (response?.url) {
+    try {
+      projectRef = new URL(response.url).hostname.match(/^([a-z0-9]+)\.supabase\.co$/i)?.[1] || "";
+    } catch {
+      projectRef = "";
+    }
+  }
+
+  if (response?.status === 403) {
+    return `${safeMessage} (HTTP 403). Confirme a autorização administrativa da conta no projeto ${projectRef || "configurado"}; a licença não foi confirmada.`;
+  }
+  if (response?.status === 404) {
+    return `${safeMessage} (HTTP 404). A função admin-users pode estar ausente ou desatualizada no projeto ${projectRef || "configurado"}; a licença não foi confirmada.`;
+  }
+  if (response?.status) {
+    return `${safeMessage} (HTTP ${response.status}, função admin-users, projeto ${projectRef || "configurado"}).`;
+  }
+  return `${safeMessage} Não foi possível confirmar a resposta de admin-users; verifique a sessão e a configuração do projeto antes de tentar novamente.`;
+};
+
 export default function Admin() {
   const { user } = useAuth();
   const { isAdmin, isCheckingAdmin } = useIsAdmin();
@@ -78,6 +116,10 @@ export default function Admin() {
   const [selectedBillingCycle, setSelectedBillingCycle] = useState<"monthly" | "yearly">("monthly");
   const [userSort, setUserSort] = useState<"recent" | "expires_soon">("recent");
   const [deleteModalUser, setDeleteModalUser] = useState<UserInfo | null>(null);
+    const [resetPasswordUser, setResetPasswordUser] = useState<UserInfo | null>(null);
+    const [temporaryPasswordUser, setTemporaryPasswordUser] = useState<UserInfo | null>(null);
+    const [temporaryPassword, setTemporaryPassword] = useState("");
+    const [isGeneratingTemporaryPassword, setIsGeneratingTemporaryPassword] = useState(false);
   const [userDetails, setSelectedUserDetails] = useState<UserInfo | null>(null);
   const [isFetchingDetails, setIsFetchingDetails] = useState(false);
   const [selectedStartsAt, setSelectedStartsAt] = useState<string>(() => {
@@ -95,42 +137,18 @@ export default function Admin() {
   const loadUsers = async () => {
     setLoading(true);
     try {
-      // Query limpa para retornar todos os usuários sem filtros de ID
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*, user_subscriptions(created_at, expires_at, status, billing_cycle, starts_at, subscription_plans(name, plan_type))')
-        .order('created_at', { ascending: false });
-
-      if (error) throw error;
-
-      console.log('Total de usuários retornados:', data?.length);
-
-      const formattedUsers: UserInfo[] = (data as any[]).map(p => {
-        // user_subscriptions can be an object (one-to-one) or array
-        const rawSubs = p.user_subscriptions;
-        const subs = Array.isArray(rawSubs) ? rawSubs : rawSubs ? [rawSubs] : [];
-        const activeSub = subs.find((s: any) => s.status === 'active' || s.status === 'trial') || subs[0] || null;
-        return {
-          user_id: p.id, // Garante o uso do ID primário do perfil (UUID)
-          name: p.name || "Sem nome",
-          email: p.email,
-          created_at: p.created_at,
-          is_admin: p.is_admin || false,
-          lgpd_accepted_at: p.lgpd_accepted_at,
-          current_plan_type: activeSub?.subscription_plans?.plan_type || 'free',
-          current_plan_name: activeSub?.subscription_plans?.name || 'Essencial',
-          subscription_status: activeSub?.status || null,
-          current_billing_cycle: activeSub?.billing_cycle || null,
-          current_starts_at: activeSub?.starts_at || null,
-          current_expires_at: activeSub?.expires_at || null,
-          user_subscriptions: subs,
-        };
+      const { data, error } = await supabase.functions.invoke("admin-users", {
+        body: { action: "list_users" },
       });
+      if (error) {
+        const response = (error as any).context as Response | undefined;
+        const details = response ? await response.clone().json().catch(() => null) : null;
+        throw new Error(details?.error || details?.message || error.message);
+      }
+      if (data?.error) throw new Error(data.error);
 
-      setUsers(formattedUsers);
-
-      const { data: plansData } = await supabase.from('subscription_plans').select('*');
-      setPlans(plansData || []);
+      setUsers((data?.users || []) as UserInfo[]);
+      setPlans((data?.plans || []) as PlanOption[]);
     } catch (err: any) {
       toast.error("Erro ao carregar usuários: " + err.message);
     } finally {
@@ -142,18 +160,23 @@ export default function Admin() {
   const handleOpenDetails = async (targetUser: UserInfo) => {
     setIsFetchingDetails(true);
     try {
-      const { data, error } = (await supabase
+      const { data, error } = await supabase
         .from('profiles')
-        .select('*, user_subscriptions(created_at, expires_at, status, billing_cycle, starts_at)')
-        .eq('id', targetUser.user_id) // Uso correto da chave primária do perfil
-        .maybeSingle()) as any;
+        .select('*')
+        .eq('user_id', targetUser.user_id)
+        .maybeSingle();
 
-      if (data && !error) {
-        const rawSubs = (data as any).user_subscriptions;
-        const subs = Array.isArray(rawSubs) ? rawSubs : rawSubs ? [rawSubs] : [];
-        const sub = subs[0];
+      const { data: subscription, error: subscriptionError } = await supabase
+        .from('user_subscriptions')
+        .select('created_at, expires_at, status, billing_cycle, starts_at')
+        .eq('user_id', targetUser.user_id)
+        .maybeSingle();
+
+      if (data && !error && !subscriptionError) {
+        const subs = subscription ? [subscription] : [];
+        const sub = subscription;
         const fullUserDetails: UserInfo = {
-          user_id: data.id,
+          user_id: data.user_id || data.id,
           name: data.name || "Sem nome",
           email: data.email,
           created_at: data.created_at,
@@ -210,27 +233,23 @@ export default function Admin() {
     }
 
     const payload = {
+      action: "update_user_plan",
       user_id: selectedUserId,
       plan_id: selectedPlanId,
       billing_cycle: selectedBillingCycle,
       starts_at: effectiveStart.toISOString(),
       expires_at: expiresAtDate.toISOString(),
-      status: 'active',
-      // Sobrescrevemos o created_at da assinatura para o momento da aprovação manual
-      created_at: now.toISOString()
     };
-
-    // Log de Payload solicitado para depuração de Foreign Key
-    console.log('Dados sendo enviados para o banco:', payload);
 
     setUpdatingUserId(selectedUserId);
     try {
-      const { data, error } = await supabase.from('user_subscriptions').upsert(payload, { onConflict: 'user_id' });
-      
+      const { data, error } = await supabase.functions.invoke("admin-users", { body: payload });
+
       if (error) {
-        console.error('Erro detalhado ao salvar plano:', error);
-        throw error;
+        throw new Error(await formatPlanUpdateError(error));
       }
+      if (data?.error) throw new Error(data.error);
+      if (!data?.success) throw new Error("A função administrativa não confirmou a atualização do plano.");
 
       if (selectedUserId === user?.id) {
         window.dispatchEvent(new Event("user-plan-changed"));
@@ -240,8 +259,8 @@ export default function Admin() {
       await loadUsers();
 
       toast.success("Licença atualizada com sucesso!");
-    } catch (err: any) {
-      toast.error("Erro ao atualizar licença: " + err.message);
+    } catch (err: unknown) {
+      toast.error("Erro ao atualizar licença: " + (err instanceof Error ? err.message : "Erro inesperado."));
     } finally {
       setUpdatingUserId(null);
     }
@@ -262,6 +281,42 @@ export default function Admin() {
       toast.error("Erro ao excluir conta: " + err.message);
     } finally {
       setDeletingUserId(null);
+    }
+  };
+
+  const handleGenerateTemporaryPassword = async () => {
+    if (!resetPasswordUser) return;
+    setIsGeneratingTemporaryPassword(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("admin-users", {
+        body: { action: "set_temporary_password", user_id: resetPasswordUser.user_id },
+      });
+      if (error) {
+        const response = (error as any).context as Response | undefined;
+        const details = response ? await response.clone().json().catch(() => null) : null;
+        const message = details?.error || details?.message || error.message;
+        throw new Error(response?.status ? `HTTP ${response.status}: ${message}` : message);
+      }
+      if (data?.error) throw new Error(data.error);
+      if (!data?.temporary_password) throw new Error("A função não retornou a senha temporária.");
+
+      setTemporaryPasswordUser(resetPasswordUser);
+      setTemporaryPassword(data.temporary_password);
+      setResetPasswordUser(null);
+      toast.success("Senha temporária criada. Copie e entregue ao usuário com segurança.");
+    } catch (err: any) {
+      toast.error(err.message || "Não foi possível gerar a senha temporária.");
+    } finally {
+      setIsGeneratingTemporaryPassword(false);
+    }
+  };
+
+  const handleCopyTemporaryPassword = async () => {
+    try {
+      await navigator.clipboard.writeText(temporaryPassword);
+      toast.success("Senha copiada.");
+    } catch {
+      toast.error("Não foi possível copiar automaticamente. Selecione a senha e copie manualmente.");
     }
   };
 
@@ -363,17 +418,20 @@ export default function Admin() {
               <Shield className="w-6 h-6 text-primary" />
               Painel Administrativo
             </h1>
-            <p className="text-muted-foreground">Controle central de licenças e cupons</p>
+            <p className="text-muted-foreground">Controle de licenças, cupons, preços e pesquisas</p>
           </div>
         </div>
 
         <Tabs value={location.pathname} className="w-full" onValueChange={(v) => navigate(v)}>
-          <TabsList className="bg-muted/50 p-1">
+          <TabsList className="grid w-full grid-cols-2 gap-1 bg-muted/50 p-1 sm:grid-cols-4">
             <TabsTrigger value="/admin" className="gap-2">
               <Shield className="w-4 h-4" /> Gestão de Licenças
             </TabsTrigger>
             <TabsTrigger value="/admin/coupons" className="gap-2">
               <Ticket className="w-4 h-4" /> Gestão de Cupons
+            </TabsTrigger>
+            <TabsTrigger value="/admin/prices" className="gap-2">
+              <DollarSign className="w-4 h-4" /> Gestão de Preços
             </TabsTrigger>
             <TabsTrigger value="/admin/csat" className="gap-2">
               <Info className="w-4 h-4" /> Pesquisas CSAT
@@ -429,8 +487,8 @@ export default function Admin() {
               </SelectTrigger>
               <SelectContent>
                 {users.map((u) => (
-                  <SelectItem key={u.user_id} value={u.user_id}>
-                    {(u.name || "Sem nome") + " — " + u.email}
+                  <SelectItem key={u.user_id} value={u.user_id} disabled={u.has_auth_account === false}>
+                    {(u.name || "Sem nome") + " — " + u.email + (u.has_auth_account === false ? " (sem conta de acesso)" : "")}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -592,6 +650,11 @@ export default function Admin() {
                       )}
                     </div>
                     <p className="text-sm text-muted-foreground truncate">{u.email}</p>
+                    {u.has_auth_account === false && (
+                      <Badge variant="outline" className="mt-1 text-amber-700 border-amber-300 bg-amber-50">
+                        Perfil sem conta de acesso
+                      </Badge>
+                    )}
                     <div className="mt-2 flex flex-wrap gap-4 text-xs">
                     <div className="flex items-center gap-1.5">
                       <span className="text-muted-foreground font-medium">Membro desde:</span>
@@ -621,19 +684,32 @@ export default function Admin() {
                       </p>
                     </div>
                     {u.user_id !== user?.id && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="text-destructive hover:bg-destructive/10 shrink-0"
-                        onClick={() => setDeleteModalUser(u)}
-                        disabled={deletingUserId === u.user_id}
-                      >
-                        {deletingUserId === u.user_id ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-4 h-4" />
-                        )}
-                      </Button>
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title={u.has_auth_account === false ? "Criar acesso e gerar senha temporária" : "Gerar senha temporária"}
+                          aria-label={`${u.has_auth_account === false ? "Criar acesso e gerar" : "Gerar"} senha temporária para ${u.email}`}
+                          className="shrink-0 text-primary hover:bg-primary/10"
+                          onClick={() => setResetPasswordUser(u)}
+                          disabled={isGeneratingTemporaryPassword}
+                        >
+                          <KeyRound className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="text-destructive hover:bg-destructive/10 shrink-0"
+                          onClick={() => setDeleteModalUser(u)}
+                          disabled={deletingUserId === u.user_id}
+                        >
+                          {deletingUserId === u.user_id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-4 h-4" />
+                          )}
+                        </Button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -749,6 +825,62 @@ export default function Admin() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+          <AlertDialog open={Boolean(resetPasswordUser)} onOpenChange={(open) => !open && !isGeneratingTemporaryPassword && setResetPasswordUser(null)}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle className="flex items-center gap-2">
+                  <KeyRound className="h-5 w-5 text-primary" />
+                  {resetPasswordUser?.has_auth_account === false ? "Criar acesso para este usuário?" : "Gerar senha temporária?"}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {resetPasswordUser?.has_auth_account === false
+                    ? <>Será criada uma conta de acesso com o UUID já associado aos dados de <strong>{resetPasswordUser?.email}</strong>, preservando a propriedade dos registros, e uma senha temporária aleatória. Na primeira entrada, a pessoa terá de definir uma senha definitiva.</>
+                    : <>Será criada uma senha aleatória de uso temporário para <strong>{resetPasswordUser?.email}</strong>. Na próxima entrada, a pessoa terá de definir uma senha definitiva antes de acessar o sistema.</>}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={isGeneratingTemporaryPassword}>Cancelar</AlertDialogCancel>
+                <AlertDialogAction onClick={(event) => { event.preventDefault(); void handleGenerateTemporaryPassword(); }} disabled={isGeneratingTemporaryPassword}>
+                  {isGeneratingTemporaryPassword ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                  {resetPasswordUser?.has_auth_account === false ? "Criar acesso" : "Gerar senha"}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
+          <Dialog
+            open={Boolean(temporaryPassword)}
+            onOpenChange={(open) => {
+              if (!open) {
+                setTemporaryPassword("");
+                setTemporaryPasswordUser(null);
+              }
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>Senha provisória criada</DialogTitle>
+                <DialogDescription>
+                  Entregue esta senha somente a {temporaryPasswordUser?.email}. Ela será exibida apenas agora; o usuário deverá substituí-la no primeiro acesso.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex gap-2">
+                <Input value={temporaryPassword} readOnly aria-label="Senha temporária" className="font-mono" />
+                <Button type="button" variant="outline" size="icon" onClick={handleCopyTemporaryPassword} aria-label="Copiar senha temporária">
+                  <Copy className="h-4 w-4" />
+                </Button>
+              </div>
+              <DialogFooter>
+                <Button type="button" onClick={() => {
+                  setTemporaryPassword("");
+                  setTemporaryPasswordUser(null);
+                }}>
+                  Fechar
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
     </div>
   );
 }

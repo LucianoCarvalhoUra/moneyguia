@@ -8,13 +8,13 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
-import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog';
+import { RecurrenceScopeDialog } from '@/components/RecurrenceScopeDialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { cn } from '@/lib/utils';
 import { Income } from '@/types/income';
-import { Loader2, Trash2, Calendar, CalendarClock, CalendarDays, Lock, Wallet, FileText, Tag, CreditCard, Repeat, Settings2 } from 'lucide-react';
+import { Loader2, Trash2, Calendar, CalendarClock, CalendarDays, Wallet, FileText, Tag, CreditCard, Repeat, Settings2 } from 'lucide-react';
 import { CalculatorPopover } from '@/components/ui/calculator-popover';
 import { toast } from 'sonner';
 import { addMonths, format } from 'date-fns';
@@ -33,10 +33,9 @@ interface IncomeFormProps {
 
 export default function IncomeForm({ open, onOpenChange, income, initialData }: IncomeFormProps) {
   const navigate = useNavigate();
-  const { hasFeatureAccess, subscriptionPlan, user } = useAuth();
+  const { subscriptionPlan, user } = useAuth();
   const { accounts } = useFinance();
   const { refreshData, incomeCategories, incomeSubcategories, removeIncome, addIncomeCategory, addIncomeSubcategory } = useIncome();
-  const canUseExtraControl = hasFeatureAccess('extra_control');
   const recurrencePlanLimit = getPlanLimit(subscriptionPlan as string);
   const ADD_CATEGORY_OPTION = '__add_new_income_category__';
   const ADD_SUBCATEGORY_OPTION = '__add_new_income_subcategory__';
@@ -341,7 +340,7 @@ export default function IncomeForm({ open, onOpenChange, income, initialData }: 
         is_recurring: isRecurring,
         installments: isRecurring ? parseInt(installments) : null,
         user_id: user?.id,
-        exclude_from_calculations: canUseExtraControl ? excludeFromCalculations : false,
+        exclude_from_calculations: excludeFromCalculations,
         description: description || null, // Observação
         is_scheduled: isScheduled,
         scheduled_date: isScheduled && scheduledDate ? `${scheduledDate}T12:00:00` : null,
@@ -633,11 +632,10 @@ export default function IncomeForm({ open, onOpenChange, income, initialData }: 
               </div>
             )}
             <div className="border-t border-border/40" />
-            <div className={cn("flex items-center gap-3", !canUseExtraControl && "opacity-40")}>
-              <Switch id="visual-control-income" checked={excludeFromCalculations} onCheckedChange={setExcludeFromCalculations} disabled={!canUseExtraControl && !income} />
+            <div className="flex items-center gap-3">
+              <Switch id="visual-control-income" checked={excludeFromCalculations} onCheckedChange={setExcludeFromCalculations} />
               <Label htmlFor="visual-control-income" className="flex items-center gap-2 cursor-pointer text-sm font-medium">
-                {!canUseExtraControl && !income && <Lock className="w-3.5 h-3.5 text-muted-foreground" />}
-                Apenas controle visual (não contabilizar)
+                Apenas controle visual
               </Label>
             </div>
           </div>
@@ -672,37 +670,12 @@ export default function IncomeForm({ open, onOpenChange, income, initialData }: 
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={scopeDialogOpen} onOpenChange={setScopeDialogOpen}>
-        <AlertDialogContent className="max-w-xs p-4 gap-3">
-          <AlertDialogHeader className="space-y-1">
-            <AlertDialogTitle className="text-base">Atualizar recorrência</AlertDialogTitle>
-            <AlertDialogDescription className="text-xs">
-              O status de recebimento continua individual em cada parcela.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="flex flex-col gap-1.5">
-            {([
-              ['single', 'Apenas esta'],
-              ['future', 'Esta e próximas'],
-              ['past', 'Esta e anteriores'],
-              ['all', 'Todas'],
-            ] as const).map(([scope, label]) => (
-              <Button
-                key={scope}
-                variant="outline"
-                size="sm"
-                className="justify-start h-9 text-sm"
-                onClick={() => handleRecurrenceUpdate(scope)}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-          <AlertDialogFooter className="mt-1">
-            <AlertDialogCancel className="h-8 text-xs w-full">Cancelar</AlertDialogCancel>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <RecurrenceScopeDialog
+        open={scopeDialogOpen}
+        onOpenChange={setScopeDialogOpen}
+        onSelect={handleRecurrenceUpdate}
+        description="O status de recebimento continua individual em cada parcela."
+      />
 
     </Dialog>
   );

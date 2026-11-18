@@ -68,7 +68,7 @@ export default function PublicHeader() {
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
         {/* Logo */}
         <Link to="/" className="flex items-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#059669] text-white">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
             <Wallet className="h-5 w-5" />
           </div>
           <span className="text-xl font-bold tracking-tight text-[#1e293b]">MoneyGuia</span>
@@ -117,7 +117,7 @@ export default function PublicHeader() {
                 Entrar
               </Link>
               <Link to={selectedPlanId ? `/checkout?plan=${selectedPlanId}&cycle=${isYearly ? 'yearly' : 'monthly'}` : "/plans"}>
-                <Button className="bg-[#059669] px-8 text-base font-bold text-white hover:bg-[#047857] shadow-lg shadow-emerald-200">
+                <Button className="bg-primary px-8 text-base font-bold text-primary-foreground hover:bg-primary/90 shadow-lg shadow-primary/20">
                   Vamos Começar
                 </Button>
               </Link>
@@ -186,7 +186,7 @@ export default function PublicHeader() {
                   to={selectedPlanId ? `/checkout?plan=${selectedPlanId}&cycle=${isYearly ? 'yearly' : 'monthly'}` : "/plans"}
                   onClick={() => setMobileMenuOpen(false)}
                 >
-                  <Button className="w-full bg-[#059669] text-white hover:bg-[#047857] font-semibold">
+                  <Button className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold">
                     Vamos Começar
                   </Button>
                 </Link>
