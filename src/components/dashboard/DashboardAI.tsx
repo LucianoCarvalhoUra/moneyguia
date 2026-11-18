@@ -14,6 +14,8 @@ import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { format, startOfMonth, endOfMonth, parseISO, isWithinInterval } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import { useGeminiFreeTierConsent } from '@/hooks/useGeminiFreeTierConsent';
+import { GeminiFreeTierConsentDialog } from '@/components/ai/GeminiFreeTierConsentDialog';
 // import ReactMarkdown from 'react-markdown';
 
 // Fallback simples para renderizar texto caso a biblioteca não esteja instalada
@@ -93,7 +95,8 @@ export function DashboardAI() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const { user } = useAuth();
+  const { user, session } = useAuth();
+  const consent = useGeminiFreeTierConsent(user?.id);
   const { expenses, categories, subcategories, cards, accounts, refreshData: refreshFinance } = useFinance();
   const { incomes, incomeCategories, refreshData: refreshIncome } = useIncome();
   const summary = useFinancialSummary();
@@ -118,7 +121,7 @@ export function DashboardAI() {
     const monthEnd = endOfMonth(now);
     const currentMonth = format(now, 'MMMM yyyy', { locale: ptBR });
 
-    const safeParseDate = (d: any): Date => {
+    const safeParseDate = (d: unknown): Date => {
       if (d instanceof Date) return d;
       if (typeof d === 'string') return parseISO(d);
       return new Date(d);
@@ -237,7 +240,18 @@ TOTAL GERAL DE RECEITAS NO SISTEMA: ${incomes.length}
 
   const sendMessage = async (text: string) => {
     if (!text.trim() || isLoading) return;
+    if (!session?.access_token) {
+      toast.error('Sessão necessária', {
+        description: 'Entre novamente antes de usar o assistente.',
+      });
+      return;
+    }
 
+    consent.requestConsent(() => void sendAuthorizedMessage(text));
+  };
+
+  const sendAuthorizedMessage = async (text: string) => {
+    if (!session?.access_token) return;
     const userMsg: Message = { role: 'user', content: text.trim() };
     const allMessages = [...messages, userMsg];
     setMessages(allMessages);
@@ -259,12 +273,12 @@ TOTAL GERAL DE RECEITAS NO SISTEMA: ${incomes.length}
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+          Authorization: `Bearer ${session.access_token}`,
+          apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
         },
         body: JSON.stringify({
           messages: allMessages.map(m => ({ role: m.role, content: m.content })),
           financialContext,
-          userId: user?.id,
           categoriesMap,
           incomeCategoriesMap: incomeCategories.map(c => ({ id: c.id, name: c.name })),
         }),
@@ -273,13 +287,21 @@ TOTAL GERAL DE RECEITAS NO SISTEMA: ${incomes.length}
 
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({ error: 'Erro desconhecido' }));
-        if (resp.status === 429) {
+        if (resp.status === 401) {
+          toast.error('Sessão inválida', {
+            description: err.error || 'Entre novamente para continuar.',
+          });
+        } else if (resp.status === 429) {
           toast.error('Muitas Requisições', {
-            description: 'Aguarde um momento e tente novamente.',
+            description: err.error || 'Aguarde um momento e tente novamente.',
           });
         } else if (resp.status === 402) {
           toast.error('Créditos Esgotados', {
             description: 'Seus créditos de IA acabaram. Adicione mais para continuar.',
+          });
+        } else if (resp.status === 503) {
+          toast.error('IA indisponível', {
+            description: err.error || 'A IA não está configurada no momento.',
           });
         } else {
           toast.error('Erro de Conexão', { description: err.error || 'Não foi possível se comunicar com a IA.' });
@@ -364,8 +386,8 @@ TOTAL GERAL DE RECEITAS NO SISTEMA: ${incomes.length}
           } catch { /* ignore */ }
         }
       }
-    } catch (e: any) {
-      if (e.name === 'AbortError') {
+    } catch (e: unknown) {
+      if (e instanceof DOMException && e.name === 'AbortError') {
         if (!assistantSoFar) {
           setMessages(prev => prev.filter((_, i) => i !== prev.length - 1 || prev[prev.length - 1]?.role !== 'assistant'));
         }
@@ -566,6 +588,12 @@ TOTAL GERAL DE RECEITAS NO SISTEMA: ${incomes.length}
           </div>
         </PopoverContent>
       </Popover>
+      <GeminiFreeTierConsentDialog
+        open={consent.isDialogOpen}
+        onOpenChange={consent.setIsDialogOpen}
+        onAccept={consent.acceptConsent}
+        onCancel={consent.cancelConsent}
+      />
     </div>
   );
 }

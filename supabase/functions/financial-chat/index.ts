@@ -1,13 +1,17 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  generateGeminiContent,
+  geminiErrorResponse,
+  type GeminiContent,
+  type GeminiPart,
+} from "../_shared/gemini.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
-
-const AI_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
 
 const tools = [
   {
@@ -174,6 +178,22 @@ const tools = [
     },
   },
 ];
+
+function getGeminiTools() {
+  return [{
+    functionDeclarations: tools.map(({ function: declaration }) => {
+      const parameters: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(declaration.parameters)) {
+        if (key !== "additionalProperties") parameters[key] = value;
+      }
+      return {
+        name: declaration.name,
+        description: declaration.description,
+        parameters,
+      };
+    }),
+  }];
+}
 
 async function executeToolCall(
   supabase: any,
@@ -350,18 +370,88 @@ async function executeToolCall(
   }
 }
 
+function streamResponse(content: string, refresh = false) {
+  const events: string[] = [];
+  if (refresh) events.push(`data: ${JSON.stringify({ refresh: true })}`);
+  if (content) {
+    events.push(
+      `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}`,
+    );
+  }
+  events.push("data: [DONE]");
+
+  return new Response(`${events.join("\n\n")}\n\n`, {
+    headers: { ...corsHeaders, "Content-Type": "text/event-stream" },
+  });
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
-  try {
-    const { messages, financialContext, userId, categoriesMap, incomeCategoriesMap } = await req.json();
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
-    const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (req.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Método não permitido." }), {
+      status: 405,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
 
-    if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY is not configured");
+  try {
+    const authHeader = req.headers.get("authorization");
+    const accessToken = authHeader?.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (!accessToken) {
+      return new Response(JSON.stringify({ error: "Sessão ausente. Entre novamente." }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return new Response(
+        JSON.stringify({ error: "A autenticação do Supabase não está configurada." }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    const authClient = createClient(supabaseUrl, supabaseAnonKey);
+    const { data: { user }, error: authError } = await authClient.auth.getUser(accessToken);
+    if (authError || !user) {
+      return new Response(
+        JSON.stringify({ error: "Sessão inválida ou expirada. Entre novamente." }),
+        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    const { messages, financialContext, categoriesMap, incomeCategoriesMap } = await req.json();
+    if (
+      !Array.isArray(messages) ||
+      typeof financialContext !== "string" ||
+      messages.length === 0
+    ) {
+      return new Response(
+        JSON.stringify({ error: "A mensagem ou o contexto financeiro está inválido." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    const contents: GeminiContent[] = messages
+      .filter((message: { role?: string; content?: string }) =>
+        (message.role === "user" || message.role === "assistant") &&
+        typeof message.content === "string"
+      )
+      .map((message: { role: "user" | "assistant"; content: string }) => ({
+        role: message.role === "assistant" ? "model" : "user",
+        parts: [{ text: message.content }],
+      }));
+    if (contents.length === 0) {
+      return new Response(
+        JSON.stringify({ error: "A conversa não contém mensagens válidas." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
 
     // Build categories info for the system prompt
     const categoriesInfo = categoriesMap
@@ -426,144 +516,91 @@ EXCLUSÃO DE DESPESAS/RECEITAS:
 - Só execute a exclusão APÓS o usuário confirmar explicitamente (ex: "sim", "pode excluir", "confirmo").
 - Se houver ambiguidade, liste as opções e peça para o usuário especificar qual.`;
 
-    // First call: non-streaming to check for tool calls
-    const firstResponse = await fetch(AI_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
-        messages: [{ role: "system", content: systemPrompt }, ...messages],
-        tools,
-        stream: false,
-      }),
-    });
+    const firstResult = await generateGeminiContent({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents,
+      tools: getGeminiTools(),
+      generationConfig: { temperature: 0.3 },
+    }, req.signal);
+    const responseParts = firstResult.candidates?.[0]?.content?.parts ?? [];
+    const toolCalls = responseParts.filter((part) => part.functionCall);
+    if (toolCalls.length === 0) {
+      const content = responseParts
+        .map((part) => part.text ?? "")
+        .filter(Boolean)
+        .join("");
+      return streamResponse(content);
+    }
 
-    if (!firstResponse.ok) {
-      const status = firstResponse.status;
-      if (status === 429) {
-        return new Response(
-          JSON.stringify({ error: "Muitas requisições. Tente novamente em alguns segundos." }),
-          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      if (status === 402) {
-        return new Response(
-          JSON.stringify({ error: "Créditos insuficientes para a IA." }),
-          { status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      const t = await firstResponse.text();
-      console.error("AI gateway error:", status, t);
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!serviceRoleKey) {
       return new Response(
-        JSON.stringify({ error: "Erro no serviço de IA" }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({ error: "As ações financeiras da IA não estão configuradas." }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     }
 
-    const firstResult = await firstResponse.json();
-    const choice = firstResult.choices?.[0];
-    const toolCalls = choice?.message?.tool_calls;
-
-    // If no tool calls, stream the response directly
-    if (!toolCalls || toolCalls.length === 0) {
-      // Use the already-obtained response content instead of making a second call
-      const content = choice?.message?.content || "";
-      if (content) {
-        const encoder = new TextEncoder();
-        // Send content as a single SSE event for speed
-        const body = encoder.encode(
-          `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`
-        );
-        return new Response(body, {
-          headers: { ...corsHeaders, "Content-Type": "text/event-stream" },
-        });
-      }
-      // Fallback: empty response
-      const encoder = new TextEncoder();
-      const body = encoder.encode(`data: [DONE]\n\n`);
-      return new Response(body, {
-        headers: { ...corsHeaders, "Content-Type": "text/event-stream" },
-      });
-    }
-
-    // Execute tool calls
-    if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-      throw new Error("Supabase config missing for tool execution");
-    }
-
-    const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-    const toolResults: any[] = [];
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
+    const functionResponses: GeminiPart[] = [];
     const createdItems: string[] = [];
 
-    for (const tc of toolCalls) {
-      const args = typeof tc.function.arguments === "string"
-        ? JSON.parse(tc.function.arguments)
-        : tc.function.arguments;
-      const result = await executeToolCall(supabase, userId, tc.function.name, args);
-      toolResults.push({
-        role: "tool",
-        tool_call_id: tc.id,
-        content: result,
-      });
-      try {
-        const parsed = JSON.parse(result);
-        if (parsed.success) createdItems.push(parsed.message);
-      } catch {}
-    }
+    for (const part of toolCalls) {
+      const functionCall = part.functionCall;
+      if (!functionCall) continue;
 
-    // Second call with tool results - non-streaming for speed
-    const followUpMessages = [
-      { role: "system", content: systemPrompt },
-      ...messages,
-      choice.message,
-      ...toolResults,
-    ];
-
-    const finalResponse = await fetch(AI_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
-        messages: followUpMessages,
-        stream: false,
-      }),
-    });
-
-    const encoder = new TextEncoder();
-
-    if (!finalResponse.ok) {
-      const fallbackMsg = createdItems.length > 0
-        ? `✅ ${createdItems.join("\n\n")}`
-        : "Ação realizada, mas não foi possível gerar a confirmação detalhada.";
-      const body = encoder.encode(
-        `data: ${JSON.stringify({ refresh: true })}\n\ndata: ${JSON.stringify({ choices: [{ delta: { content: fallbackMsg } }] })}\n\ndata: [DONE]\n\n`
+      const result = await executeToolCall(
+        supabaseAdmin,
+        user.id,
+        functionCall.name,
+        functionCall.args ?? {},
       );
-      return new Response(body, {
-        headers: { ...corsHeaders, "Content-Type": "text/event-stream" },
+      let parsedResult: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(result);
+        parsedResult = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+          ? parsed as Record<string, unknown>
+          : { result: parsed };
+      } catch {
+        parsedResult = { result };
+      }
+
+      if (parsedResult.success === true && typeof parsedResult.message === "string") {
+        createdItems.push(parsedResult.message);
+      }
+      functionResponses.push({
+        functionResponse: { name: functionCall.name, response: parsedResult },
       });
     }
 
-    const finalResult = await finalResponse.json();
-    const finalContent = finalResult.choices?.[0]?.message?.content || 
-      (createdItems.length > 0 ? `✅ ${createdItems.join("\n\n")}` : "Pronto!");
+    let finalContent = "";
+    try {
+      const finalResult = await generateGeminiContent({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          ...contents,
+          { role: "model", parts: responseParts },
+          { role: "user", parts: functionResponses },
+        ],
+        tools: getGeminiTools(),
+        generationConfig: { temperature: 0.3 },
+      }, req.signal);
+      finalContent = (finalResult.candidates?.[0]?.content?.parts ?? [])
+        .map((part) => part.text ?? "")
+        .filter(Boolean)
+        .join("");
+    } catch (error) {
+      if (createdItems.length === 0) throw error;
+      console.error("Gemini follow-up failed after tool execution:", error);
+    }
 
-    const body = encoder.encode(
-      `data: ${JSON.stringify({ refresh: true })}\n\ndata: ${JSON.stringify({ choices: [{ delta: { content: finalContent } }] })}\n\ndata: [DONE]\n\n`
-    );
-    return new Response(body, {
-      headers: { ...corsHeaders, "Content-Type": "text/event-stream" },
-    });
+    if (!finalContent) {
+      finalContent = createdItems.length > 0
+        ? `✅ ${createdItems.join("\n\n")}`
+        : "A ação foi processada, mas não foi possível gerar uma confirmação detalhada.";
+    }
+    return streamResponse(finalContent, true);
   } catch (e) {
     console.error("financial-chat error:", e);
-    return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : "Erro desconhecido" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return geminiErrorResponse(e, corsHeaders);
   }
 });

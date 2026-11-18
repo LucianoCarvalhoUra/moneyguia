@@ -4,7 +4,13 @@ project_id = "pihpdvtrhmfwpyqjlfup"
 verify_jwt = false
 
 [functions.financial-chat]
-verify_jwt = false
+verify_jwt = true
+
+[functions.process-receipt]
+verify_jwt = true
+
+[functions.generate-ai-report]
+verify_jwt = true
 
 [functions.create-pix-payment]
 verify_jwt = false

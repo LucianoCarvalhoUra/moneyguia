@@ -74,6 +74,23 @@ Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/c
 
 ## Gestão de preços administrativos
 
+## Configuração da IA Gemini
+
+O frontend usa apenas as variáveis públicas do Supabase:
+
+```text
+VITE_SUPABASE_URL
+VITE_SUPABASE_PUBLISHABLE_KEY
+```
+
+Configure a chave privada do Gemini no painel do Supabase como Secret da Edge Function:
+
+```sh
+supabase secrets set GEMINI_API_KEY=SUA_CHAVE
+```
+
+Não coloque a chave Gemini em arquivos `.env`, em variáveis `VITE_*`, no navegador ou no repositório.
+
 A tabela `subscription_plans` do banco Supabase de destino precisa já conter as colunas
 `external_price_id_monthly` e `external_price_id_yearly` para que a tela Gestão de Preços
 possa ler e salvar os IDs dos gateways. Este repositório apenas tipa e utiliza essas colunas;

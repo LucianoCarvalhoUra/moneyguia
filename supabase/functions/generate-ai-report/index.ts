@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -6,7 +7,10 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
-const AI_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
+import {
+  generateGeminiContent,
+  geminiErrorResponse,
+} from "../_shared/gemini.ts";
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -14,11 +18,37 @@ serve(async (req) => {
   }
 
   try {
-    const { prompt, financialData } = await req.json();
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+    const accessToken = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (!accessToken) {
+      return new Response(JSON.stringify({ error: "Sessão ausente. Entre novamente." }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return new Response(JSON.stringify({ error: "A autenticação do Supabase não está configurada." }), {
+        status: 503,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const authClient = createClient(supabaseUrl, supabaseAnonKey);
+    const { data: { user }, error: authError } = await authClient.auth.getUser(accessToken);
+    if (authError || !user) {
+      return new Response(JSON.stringify({ error: "Sessão inválida ou expirada. Entre novamente." }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
-    if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY not configured");
-    if (!prompt || !financialData) throw new Error("Missing required fields");
+    const { prompt, financialData } = await req.json();
+    if (!prompt || !financialData) {
+      return new Response(JSON.stringify({ error: "Informe o pedido e os dados financeiros." }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     const today: string = financialData.today || new Date().toISOString().split("T")[0];
     const todayDate = new Date(today + "T00:00:00");
@@ -106,44 +136,15 @@ TABELA:
 DADOS FINANCEIROS:
 ${JSON.stringify(financialData)}`;
 
-    const response = await fetch(AI_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userMessage },
-        ],
-        stream: false,
-        temperature: 0.1,
-      }),
-    });
-
-    if (!response.ok) {
-      const status = response.status;
-      if (status === 429) {
-        return new Response(
-          JSON.stringify({ error: "Muitas requisições. Aguarde alguns segundos e tente novamente." }),
-          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      if (status === 402) {
-        return new Response(
-          JSON.stringify({ error: "Créditos de IA insuficientes." }),
-          { status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      const errText = await response.text();
-      console.error("AI gateway error:", status, errText);
-      throw new Error("Erro no serviço de IA");
-    }
-
-    const aiResult = await response.json();
-    const rawContent: string = aiResult.choices?.[0]?.message?.content || "";
+    const aiResult = await generateGeminiContent({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: "user", parts: [{ text: userMessage }] }],
+      generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
+    }, req.signal);
+    const rawContent = (aiResult.candidates?.[0]?.content?.parts ?? [])
+      .map((part) => part.text ?? "")
+      .filter(Boolean)
+      .join("");
 
     // Strip potential markdown code fences and parse JSON
     let reportJson;
@@ -175,9 +176,6 @@ ${JSON.stringify(financialData)}`;
     });
   } catch (e) {
     console.error("generate-ai-report error:", e);
-    return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : "Erro desconhecido" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return geminiErrorResponse(e, corsHeaders);
   }
 });

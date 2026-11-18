@@ -1,9 +1,10 @@
 import { useState, useRef, useCallback } from 'react';
 import {
   Upload, ScanLine, Plus, Trash2, Sparkles, CheckCircle2,
-  AlertCircle, KeyRound, ExternalLink, Eye, EyeOff,
+  AlertCircle,
   User, CalendarCheck, Wallet, ChevronDown, ChevronUp,
 } from 'lucide-react';
+import { FunctionsHttpError } from '@supabase/supabase-js';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,6 +15,10 @@ import {
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { useFinance } from '@/contexts/FinanceContext';
+import { useAuth } from '@/contexts/AuthContext';
+import { supabase } from '@/integrations/supabase/client';
+import { useGeminiFreeTierConsent } from '@/hooks/useGeminiFreeTierConsent';
+import { GeminiFreeTierConsentDialog } from '@/components/ai/GeminiFreeTierConsentDialog';
 import { toast } from 'sonner';
 import {
   PieChart, Pie, Cell, Tooltip, ResponsiveContainer,
@@ -38,14 +43,9 @@ interface ReceiptForm {
   items: ReceiptItem[];
 }
 
-type Step = 'setup' | 'upload' | 'processing' | 'report';
+type Step = 'upload' | 'processing' | 'report';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-
-const LS_KEY = 'moneyguia_google_ai_key';
-
-const GEMINI_URL = (key: string) =>
-  `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${key}`;
 
 const RECEIPT_CATEGORIES = [
   'Aluguel', 'Condomínio', 'IPTU', 'Água', 'Luz/Energia', 'Gás',
@@ -91,77 +91,23 @@ function makeItem(overrides: Partial<ReceiptItem> = {}): ReceiptItem {
   return { id: crypto.randomUUID(), category: '', value: '', reference: '', ...overrides };
 }
 
-function getStoredKey(): string {
-  return localStorage.getItem(LS_KEY) ?? '';
-}
-
-function saveKey(key: string) {
-  localStorage.setItem(LS_KEY, key.trim());
-}
-
-// ─── OCR via Google Gemini v1 (browser-safe, no edge function) ───────────────
-
-async function callGeminiOCR(apiKey: string, fileBase64: string, mimeType: string) {
-  const prompt = `Você é um especialista em leitura de comprovantes financeiros brasileiros.
-Analise o arquivo e retorne APENAS um JSON válido, sem markdown, sem texto extra.
-
-Estrutura obrigatória:
-{
-  "beneficiary": "Nome do beneficiário ou null",
-  "email": "E-mail encontrado ou null",
-  "paymentMethod": "Forma de pagamento (PIX, Transferência, Boleto, etc.) ou null",
-  "dueDate": "YYYY-MM-DD ou null",
-  "paymentDate": "YYYY-MM-DD ou null",
-  "items": [
-    { "category": "Categoria (Aluguel, Condomínio, IPTU, Salário, Serviço, etc.)", "value": 1234.56, "reference": "Descrição do item" }
-  ],
-  "notes": "Observações adicionais ou null"
-}
-
-Regras: se houver múltiplos componentes de valor, crie um item por componente. Datas em YYYY-MM-DD. Valores como número float.`;
-
-  const body = {
-    contents: [{
-      parts: [
-        { inline_data: { mime_type: mimeType, data: fileBase64 } },
-        { text: prompt },
-      ],
-    }],
-    generationConfig: { temperature: 0.1 },
-  };
-
-  const response = await fetch(GEMINI_URL(apiKey), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    const msg: string = err?.error?.message ?? '';
-    if (response.status === 400 && msg.toLowerCase().includes('api key')) {
-      throw new Error('Chave de API inválida. Verifique e tente novamente.');
+async function getFunctionErrorMessage(error: Error) {
+  if (error instanceof FunctionsHttpError) {
+    try {
+      const payload: unknown = await error.context.clone().json();
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'error' in payload &&
+        typeof payload.error === 'string'
+      ) {
+        return payload.error;
+      }
+    } catch {
+      return error.message;
     }
-    if (response.status === 429) {
-      throw new Error('Limite de requisições atingido. Aguarde e tente novamente.');
-    }
-    throw new Error(msg || `Erro Gemini: ${response.status}`);
   }
-
-  const result = await response.json();
-  const rawText: string = result?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-
-  const cleaned = rawText
-    .replace(/^```json\s*/im, '').replace(/^```\s*/im, '')
-    .replace(/\s*```$/im, '').trim();
-
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const match = rawText.match(/\{[\s\S]*\}/);
-    if (match) return JSON.parse(match[0]);
-    throw new Error('A IA não retornou um JSON válido. Tente novamente.');
-  }
+  return error.message;
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -208,11 +154,7 @@ function PieLabel({ cx, cy, midAngle, innerRadius, outerRadius, percent }: {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function ReceiptUploader() {
-  const hasKey = Boolean(getStoredKey());
-
-  const [step, setStep]          = useState<Step>(hasKey ? 'upload' : 'setup');
-  const [apiKeyInput, setApiKey] = useState('');
-  const [showKey, setShowKey]    = useState(false);
+  const [step, setStep]          = useState<Step>('upload');
   const [dragOver, setDragOver]  = useState(false);
   const [fileName, setFileName]  = useState('');
   const [form, setForm]          = useState<ReceiptForm>(EMPTY_FORM);
@@ -222,6 +164,9 @@ export function ReceiptUploader() {
   const fileInputRef             = useRef<HTMLInputElement>(null);
 
   const { categories, addExpense } = useFinance();
+  const { user, session } = useAuth();
+  const consent = useGeminiFreeTierConsent(user?.id);
+  const requestGeminiConsent = consent.requestConsent;
 
   const categoryOptions = [
     ...RECEIPT_CATEGORIES,
@@ -234,59 +179,60 @@ export function ReceiptUploader() {
     .filter(i => parseFloat(i.value) > 0)
     .map(i => ({ name: i.category || i.reference || 'Item', value: parseFloat(i.value) }));
 
-  // ── Save key ──────────────────────────────────────────────────────────────
-  const handleSaveKey = () => {
-    const k = apiKeyInput.trim();
-    if (!k.startsWith('AIza')) {
-      toast.error('Chave inválida. Chaves do Google AI começam com "AIza".');
-      return;
-    }
-    saveKey(k);
-    setStep('upload');
-    toast.success('Chave configurada com sucesso!');
-  };
-
   // ── Process file ──────────────────────────────────────────────────────────
   const processFile = useCallback(async (file: File) => {
-    const apiKey = getStoredKey();
-    if (!apiKey) { setStep('setup'); return; }
+    if (!session?.access_token) {
+      setError('Sua sessão expirou. Entre novamente antes de enviar o comprovante.');
+      return;
+    }
 
-    setError(null);
-    setFileName(file.name);
-    setStep('processing');
+    requestGeminiConsent(async () => {
+      setError(null);
+      setFileName(file.name);
+      setStep('processing');
 
-    try {
-      const base64   = await fileToBase64(file);
-      const mimeType = file.type || 'image/jpeg';
-      const data     = await callGeminiOCR(apiKey, base64, mimeType);
+      try {
+        const base64 = await fileToBase64(file);
+        const mimeType = file.type || 'image/jpeg';
+        const { data, error } = await supabase.functions.invoke('process-receipt', {
+          body: { fileBase64: base64, mimeType },
+        });
+        if (error) {
+          throw new Error(await getFunctionErrorMessage(error));
+        }
+        const dataRecord = data as {
+          beneficiary?: string;
+          email?: string;
+          paymentMethod?: string;
+          dueDate?: string;
+          paymentDate?: string;
+          notes?: string;
+          items?: Array<{ category?: string; value?: number; reference?: string }>;
+        };
 
-      const items: ReceiptItem[] = Array.isArray(data.items) && data.items.length > 0
-        ? data.items.map((it: { category?: string; value?: number; reference?: string }) =>
+        const items: ReceiptItem[] = Array.isArray(dataRecord.items) && dataRecord.items.length > 0
+        ? dataRecord.items.map((it) =>
             makeItem({ category: it.category ?? '', value: String(it.value ?? ''), reference: it.reference ?? '' }))
         : [makeItem()];
 
-      setForm({
-        beneficiary:   data.beneficiary   ?? '',
-        email:         data.email         ?? '',
-        paymentMethod: data.paymentMethod ?? '',
-        dueDate:       data.dueDate       ?? '',
-        paymentDate:   data.paymentDate   ?? '',
-        notes:         data.notes         ?? '',
-        items,
-      });
-      setMetaOpen(false);
-      setStep('report');
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Erro ao processar o arquivo.';
-      setError(msg);
-      if (msg.includes('inválida')) {
-        localStorage.removeItem(LS_KEY);
-        setStep('setup');
-      } else {
+        setForm({
+          beneficiary: dataRecord.beneficiary ?? '',
+          email: dataRecord.email ?? '',
+          paymentMethod: dataRecord.paymentMethod ?? '',
+          dueDate: dataRecord.dueDate ?? '',
+          paymentDate: dataRecord.paymentDate ?? '',
+          notes: dataRecord.notes ?? '',
+          items,
+        });
+        setMetaOpen(false);
+        setStep('report');
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Erro ao processar o arquivo.';
+        setError(msg);
         setStep('upload');
       }
-    }
-  }, []);
+    });
+  }, [requestGeminiConsent, session?.access_token]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -347,81 +293,6 @@ export function ReceiptUploader() {
   };
 
   // ════════════════════════════════════════════════════════════════════════════
-  // STEP: Setup
-  // ════════════════════════════════════════════════════════════════════════════
-  if (step === 'setup') {
-    return (
-      <Card className="max-w-lg mx-auto">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-primary" />
-            Configurar Chave de IA
-          </CardTitle>
-          <CardDescription>
-            A leitura de comprovantes usa o Google Gemini diretamente no seu navegador.
-            Você precisa de uma chave gratuita do Google AI Studio.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <div className="rounded-lg bg-muted/60 p-4 space-y-2 text-sm text-muted-foreground">
-            <p className="font-medium text-foreground">Como obter a chave (grátis):</p>
-            <ol className="list-decimal list-inside space-y-1">
-              <li>Acesse <strong>aistudio.google.com</strong></li>
-              <li>Clique em <strong>"Get API key"</strong> → <strong>"Create API key"</strong></li>
-              <li>Copie a chave gerada (começa com <code className="bg-muted px-1 rounded">AIza...</code>)</li>
-              <li>Cole abaixo e clique em Salvar</li>
-            </ol>
-            <a
-              href="https://aistudio.google.com/app/apikey"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-primary font-medium hover:underline mt-1"
-            >
-              Abrir Google AI Studio <ExternalLink className="w-3 h-3" />
-            </a>
-          </div>
-
-          {error && (
-            <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-red-700 text-sm">
-              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <div className="space-y-1.5">
-            <Label htmlFor="ai-key">Chave do Google AI Studio</Label>
-            <div className="relative">
-              <Input
-                id="ai-key"
-                type={showKey ? 'text' : 'password'}
-                value={apiKeyInput}
-                onChange={e => setApiKey(e.target.value)}
-                placeholder="AIzaSy..."
-                className="pr-10 font-mono text-sm"
-                onKeyDown={e => e.key === 'Enter' && handleSaveKey()}
-              />
-              <button
-                type="button"
-                onClick={() => setShowKey(s => !s)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              A chave fica salva apenas no seu navegador (localStorage).
-            </p>
-          </div>
-
-          <Button className="w-full gradient-primary" onClick={handleSaveKey} disabled={!apiKeyInput.trim()}>
-            Salvar e Continuar
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  // ════════════════════════════════════════════════════════════════════════════
   // STEP: Upload
   // ════════════════════════════════════════════════════════════════════════════
   if (step === 'upload') {
@@ -466,14 +337,12 @@ export function ReceiptUploader() {
           />
         </div>
 
-        <div className="flex justify-center">
-          <button
-            onClick={() => { localStorage.removeItem(LS_KEY); setStep('setup'); }}
-            className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2"
-          >
-            Alterar chave de IA
-          </button>
-        </div>
+        <GeminiFreeTierConsentDialog
+          open={consent.isDialogOpen}
+          onOpenChange={consent.setIsDialogOpen}
+          onAccept={consent.acceptConsent}
+          onCancel={consent.cancelConsent}
+        />
       </div>
     );
   }

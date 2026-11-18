@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -6,7 +7,10 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
-const AI_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
+import {
+  generateGeminiContent,
+  geminiErrorResponse,
+} from "../_shared/gemini.ts";
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -14,12 +18,37 @@ serve(async (req) => {
   }
 
   try {
-    const { fileBase64, mimeType } = await req.json();
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
+    const accessToken = req.headers.get("authorization")?.match(/^Bearer\s+(.+)$/i)?.[1];
+    if (!accessToken) {
+      return new Response(JSON.stringify({ error: "Sessão ausente. Entre novamente." }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return new Response(JSON.stringify({ error: "A autenticação do Supabase não está configurada." }), {
+        status: 503,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const authClient = createClient(supabaseUrl, supabaseAnonKey);
+    const { data: { user }, error: authError } = await authClient.auth.getUser(accessToken);
+    if (authError || !user) {
+      return new Response(JSON.stringify({ error: "Sessão inválida ou expirada. Entre novamente." }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
-    if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY não configurada");
-    if (!fileBase64)      throw new Error("Arquivo não recebido");
-    if (!mimeType)        throw new Error("Tipo de arquivo não informado");
+    const { fileBase64, mimeType } = await req.json();
+    if (!fileBase64 || !mimeType) {
+      return new Response(
+        JSON.stringify({ error: "Arquivo ou tipo de arquivo não informado." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
 
     const systemPrompt = `Você é um especialista em leitura e interpretação de comprovantes financeiros brasileiros (recibos, comprovantes de pagamento, transferências bancárias, boletos, etc.).
 
@@ -50,54 +79,21 @@ REGRAS DE EXTRAÇÃO:
 - Se o documento for uma transferência simples, crie um único item com o valor total.
 - Identifique o tipo de documento para classificar corretamente os itens.`;
 
-    const messages: unknown[] = [
-      {
+    const aiResult = await generateGeminiContent({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{
         role: "user",
-        content: [
-          {
-            type: "image_url",
-            image_url: {
-              url: `data:${mimeType};base64,${fileBase64}`,
-            },
-          },
-          {
-            type: "text",
-            text: "Analise este comprovante financeiro e retorne APENAS o JSON estruturado.",
-          },
+        parts: [
+          { inlineData: { mimeType, data: fileBase64 } },
+          { text: "Analise este comprovante financeiro e retorne APENAS o JSON estruturado." },
         ],
-      },
-    ];
-
-    const response = await fetch(AI_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "google/gemini-2.5-flash",
-        messages: [
-          { role: "system", content: systemPrompt },
-          ...messages,
-        ],
-        stream: false,
-        temperature: 0.1,
-      }),
-    });
-
-    if (!response.ok) {
-      const status = response.status;
-      if (status === 429) {
-        return new Response(
-          JSON.stringify({ error: "Muitas requisições. Aguarde e tente novamente." }),
-          { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-        );
-      }
-      throw new Error(`Erro no serviço de IA: ${status}`);
-    }
-
-    const aiResult = await response.json();
-    const rawContent: string = aiResult.choices?.[0]?.message?.content ?? "";
+      }],
+      generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
+    }, req.signal);
+    const rawContent = (aiResult.candidates?.[0]?.content?.parts ?? [])
+      .map((part) => part.text ?? "")
+      .filter(Boolean)
+      .join("");
 
     // Strip markdown fences if present and parse JSON
     let parsed: unknown;
@@ -123,9 +119,6 @@ REGRAS DE EXTRAÇÃO:
     });
   } catch (e) {
     console.error("process-receipt error:", e);
-    return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : "Erro desconhecido" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-    );
+    return geminiErrorResponse(e, corsHeaders);
   }
 });
