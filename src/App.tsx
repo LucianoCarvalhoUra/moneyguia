@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { FinanceProvider } from "@/contexts/FinanceContext";
 import { IncomeProvider } from "@/contexts/IncomeContext";
 import { GoalsProvider } from "@/contexts/GoalsContext";
+import { MaintenanceProvider } from "@/contexts/MaintenanceContext";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import Layout from "@/components/layout/Layout";
 import Index from "./pages/Index";
@@ -21,6 +22,7 @@ import Reports from "./pages/Reports";
 import Receipts from "./pages/Receipts";
 import Settings from "./pages/Settings";
 import Goals from "./pages/Goals";
+import Maintenances from "./pages/Maintenances";
 import LandingPage from "./pages/LandingPage";
 import Planos from "./pages/Planos";
 import Checkout from "./pages/Checkout";
@@ -145,6 +147,7 @@ const AppRoutes = () => (
     <Route path="/checkout" element={<Checkout />} />
     <Route path="/dashboard" element={<ProtectedRoute><Index /></ProtectedRoute>} />
     <Route path="/expenses" element={<ProtectedRoute><Expenses /></ProtectedRoute>} />
+    <Route path="/maintenances" element={<ProtectedRoute><Maintenances /></ProtectedRoute>} />
     <Route path="/incomes" element={<ProtectedRoute><Incomes /></ProtectedRoute>} />
     <Route path="/accounts" element={<ProtectedRoute><Accounts /></ProtectedRoute>} />
     <Route path="/reconciliation" element={<ProtectedRoute><InvoiceReconciliation /></ProtectedRoute>} />
@@ -195,9 +198,11 @@ const App = () => {
             <AuthProvider>
               <FinanceProvider>
                 <IncomeProvider>
-                  <GoalsProvider>
-                    <AppRoutes />
-                  </GoalsProvider>
+                  <MaintenanceProvider>
+                    <GoalsProvider>
+                      <AppRoutes />
+                    </GoalsProvider>
+                  </MaintenanceProvider>
                 </IncomeProvider>
               </FinanceProvider>
             </AuthProvider>

@@ -26,6 +26,7 @@ export default function Layout({ children }: LayoutProps) {
     "/dashboard": "Dashboard",
     "/goals": "Metas",
     "/expenses": "Despesas",
+    "/maintenances": "Manutenções",
     "/incomes": "Receitas",
     "/accounts": "Contas",
     "/reconciliation": "Conciliação de Cartão",

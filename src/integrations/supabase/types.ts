@@ -661,6 +661,96 @@ export type Database = {
         }
         Relationships: []
       }
+      maintenances: {
+        Row: {
+          category: "vehicle" | "residential" | "other"
+          company_name: string | null
+          created_at: string
+          email_notified_at: string | null
+          has_warranty: boolean
+          id: string
+          is_recurring: boolean
+          maintenance_date: string
+          maintenance_type: "preventive" | "corrective" | "inspection" | "upgrade"
+          next_maintenance_date: string | null
+          notes: string | null
+          notify_days_before: number
+          notify_next: boolean
+          parts_cost: number
+          products_cost: number
+          provider_contact: string | null
+          provider_name: string | null
+          recurrence_interval_days: number | null
+          reason: string
+          services_cost: number
+          show_on_dashboard: boolean
+          title: string
+          total_cost: number
+          updated_at: string
+          user_id: string
+          warranty_months: number | null
+          warranty_until: string | null
+        }
+        Insert: {
+          category: "vehicle" | "residential" | "other"
+          company_name?: string | null
+          created_at?: string
+          email_notified_at?: string | null
+          has_warranty?: boolean
+          id?: string
+          is_recurring?: boolean
+          maintenance_date: string
+          maintenance_type: "preventive" | "corrective" | "inspection" | "upgrade"
+          next_maintenance_date?: string | null
+          notes?: string | null
+          notify_days_before?: number
+          notify_next?: boolean
+          parts_cost?: number
+          products_cost?: number
+          provider_contact?: string | null
+          provider_name?: string | null
+          recurrence_interval_days?: number | null
+          reason: string
+          services_cost?: number
+          show_on_dashboard?: boolean
+          title: string
+          total_cost?: number
+          updated_at?: string
+          user_id: string
+          warranty_months?: number | null
+          warranty_until?: string | null
+        }
+        Update: {
+          category?: "vehicle" | "residential" | "other"
+          company_name?: string | null
+          created_at?: string
+          email_notified_at?: string | null
+          has_warranty?: boolean
+          id?: string
+          is_recurring?: boolean
+          maintenance_date?: string
+          maintenance_type?: "preventive" | "corrective" | "inspection" | "upgrade"
+          next_maintenance_date?: string | null
+          notes?: string | null
+          notify_days_before?: number
+          notify_next?: boolean
+          parts_cost?: number
+          products_cost?: number
+          provider_contact?: string | null
+          provider_name?: string | null
+          recurrence_interval_days?: number | null
+          reason?: string
+          services_cost?: number
+          show_on_dashboard?: boolean
+          title?: string
+          total_cost?: number
+          updated_at?: string
+          user_id?: string
+          warranty_months?: number | null
+          warranty_until?: string | null
+        }
+        Relationships: []
+      }
       password_reset_codes: {
         Row: {
           code: string
@@ -1062,6 +1152,10 @@ export type Database = {
     Functions: {
       check_is_admin: { Args: never; Returns: boolean }
       delete_user_account: { Args: never; Returns: undefined }
+      renew_maintenance: {
+        Args: { p_new_maintenance: Json; p_previous_id: string }
+        Returns: Database["public"]["Tables"]["maintenances"]["Row"]
+      }
       get_user_plan: {
         Args: { p_user_id: string }
         Returns: Database["public"]["Enums"]["plan_type"]

@@ -12,6 +12,7 @@ import {
   Shield,
   MessageSquare,
   Wallet,
+  Wrench,
 } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import { useAuth } from "@/contexts/AuthContext";
@@ -35,6 +36,7 @@ const navItems = [
   { path: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { path: "/goals", label: "Metas", icon: Target },
   { path: "/expenses", label: "Despesas", icon: Receipt },
+  { path: "/maintenances", label: "Manutenções", icon: Wrench },
   { path: "/incomes", label: "Receitas", icon: TrendingUp },
   { path: "/accounts", label: "Contas", icon: CreditCard },
   { path: "/reconciliation", label: "Cartão", icon: FileCheck },

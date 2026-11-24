@@ -4,14 +4,14 @@ import { useFinance } from '@/contexts/FinanceContext';
 import { useIncome } from '@/contexts/IncomeContext';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Plus, ChevronLeft, ChevronRight, Wallet, TrendingUp, TrendingDown, AlertTriangle, X, Eye, Clock, ArrowRight } from 'lucide-react';
+import { Plus, ChevronLeft, ChevronRight, Wallet, TrendingUp, TrendingDown, AlertTriangle, X, Eye, Clock, ArrowRight, CalendarClock, Car, Home, Wrench } from 'lucide-react';
 import CategoryChart from '@/components/dashboard/CategoryChart';
 import RecentExpenses from '@/components/dashboard/RecentExpenses';
 import IncomeExpenseChart from '@/components/dashboard/IncomeExpenseChart';
 import ExpenseForm from '@/components/expenses/ExpenseForm';
 import PendingExpensesList from '@/components/dashboard/PendingExpensesList';
 import { toast } from 'sonner';
-import { addDays, startOfDay, endOfDay, isBefore, format, subMonths, addMonths } from 'date-fns';
+import { addDays, differenceInCalendarDays, startOfDay, endOfDay, isBefore, format, parseISO, subMonths, addMonths } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { DashboardAI } from '@/components/dashboard/DashboardAI';
 import FiftyThirtyTwentyChart from '@/components/dashboard/FiftyThirtyTwentyChart';
@@ -23,13 +23,21 @@ import MonthlyComparisonChart from '@/components/dashboard/MonthlyComparisonChar
 import UpcomingDueExpenses from '@/components/dashboard/UpcomingDueExpenses';
 import { useUserPlan } from '@/hooks/useUserPlan';
 import { useAuth } from '@/contexts/AuthContext';
+import { useMaintenance } from '@/contexts/MaintenanceContext';
+import type { Maintenance } from '@/types/maintenance';
+import MaintenanceForm from '@/components/maintenance/MaintenanceForm';
+import { getVisibleDashboardMaintenances } from '../../supabase/functions/_shared/maintenanceRules';
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { getMonthlyTotal, getTotalByCategory, getMonthlyExpenses, expenses, categories } = useFinance();
   const { getMonthlyIncomeTotal, incomes } = useIncome();
+  const { upcomingDashboardMaintenances } = useMaintenance();
   const [formOpen, setFormOpen] = useState(false);
+  const [maintenanceFormOpen, setMaintenanceFormOpen] = useState(false);
+  const [maintenanceToRenew, setMaintenanceToRenew] = useState<Maintenance | null>(null);
+  const [dismissedMaintenanceIds, setDismissedMaintenanceIds] = useState<string[]>([]);
   const { subscription, plan } = useUserPlan();
   useAuth();
   const [showSubAlert, setShowSubAlert] = useState(true);
@@ -40,6 +48,20 @@ export default function Dashboard() {
   const [showOverdueAlert, setShowOverdueAlert] = useState(true);
   const [alertConfig, setAlertConfig] = useState({ enabled: true, days: 2, type: 'expenses' });
   const [settings, setSettings] = useState<DashboardSettings>(DEFAULT_DASHBOARD_SETTINGS);
+  const visibleMaintenanceAlerts = getVisibleDashboardMaintenances(
+    upcomingDashboardMaintenances,
+    dismissedMaintenanceIds,
+  );
+
+  useEffect(() => {
+    try {
+      const dismissed = sessionStorage.getItem('maintenance_alert_dismissed');
+      if (dismissed) setDismissedMaintenanceIds(dismissed.split(',').filter(Boolean));
+    } catch (error) {
+      console.error('Failed to load dismissed maintenance alerts for this session', error);
+      toast.error('Não foi possível restaurar as dispensas dos alertas nesta sessão.');
+    }
+  }, []);
 
   useEffect(() => {
     const stored = localStorage.getItem('dashboard_settings');
@@ -290,6 +312,66 @@ export default function Dashboard() {
 
   return (
     <div className="w-full min-w-0 overflow-x-hidden space-y-8 transition-all duration-300">
+      {visibleMaintenanceAlerts.length > 0 && (
+        <div className="space-y-3 rounded-xl border border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 p-4 shadow-sm dark:border-amber-900/40 dark:from-amber-950/30 dark:to-orange-950/20 animate-in slide-in-from-top-2">
+          <div className="flex items-center gap-3">
+            <div className="rounded-lg bg-amber-100 p-2 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">
+              <CalendarClock className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="font-bold text-amber-900 dark:text-amber-200">Próximas manutenções</p>
+              <p className="text-xs text-amber-700 dark:text-amber-300">Revisões previstas ou atrasadas que precisam da sua atenção.</p>
+            </div>
+          </div>
+          <div className="space-y-2">
+            {visibleMaintenanceAlerts.map((item) => {
+                const nextDate = item.nextMaintenanceDate;
+                if (!nextDate) return null;
+                const daysRemaining = differenceInCalendarDays(parseISO(nextDate), startOfDay(new Date()));
+                const isOverdue = daysRemaining < 0;
+                const CategoryIcon = item.category === 'vehicle' ? Car : item.category === 'residential' ? Home : Wrench;
+                return (
+                  <div key={item.id} className="flex flex-col justify-between gap-3 rounded-lg border border-amber-200/80 bg-white/80 p-3 dark:border-amber-900/40 dark:bg-background/70 sm:flex-row sm:items-center">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <CategoryIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-foreground">{item.title}</p>
+                        <p className={`text-xs ${isOverdue ? 'text-red-600 dark:text-red-400' : 'text-amber-700 dark:text-amber-300'}`}>
+                          {item.category === 'vehicle' ? 'Veicular' : item.category === 'residential' ? 'Residencial' : 'Equipamento'}
+                          {' · '}{format(parseISO(nextDate), 'dd/MM/yyyy', { locale: ptBR })}
+                          {' · '}{isOverdue ? `Atrasada há ${Math.abs(daysRemaining)} dia(s)` : daysRemaining === 0 ? 'Prevista para hoje' : `Faltam ${daysRemaining} dia(s)`}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 gap-2 sm:justify-end">
+                      <Button size="sm" onClick={() => { setMaintenanceToRenew(item); setMaintenanceFormOpen(true); }}>
+                        Concluir / Renovar
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-muted-foreground"
+                        onClick={() => {
+                          const nextDismissed = [...dismissedMaintenanceIds, item.id];
+                          setDismissedMaintenanceIds(nextDismissed);
+                          try {
+                            sessionStorage.setItem('maintenance_alert_dismissed', nextDismissed.join(','));
+                          } catch (error) {
+                            console.error('Failed to save dismissed maintenance alerts for this session', error);
+                            toast.error('Não foi possível salvar a dispensa do alerta nesta sessão.');
+                          }
+                        }}
+                      >
+                        Ocultar alerta
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+
       {/* Overdue Alert Banner */}
       {showOverdueAlert && totalOverdueCount > 0 && (
         <div 
@@ -587,6 +669,14 @@ export default function Dashboard() {
 
       {/* Expense Form */}
       <ExpenseForm open={formOpen} onOpenChange={setFormOpen} />
+      <MaintenanceForm
+        open={maintenanceFormOpen}
+        onOpenChange={(open) => {
+          setMaintenanceFormOpen(open);
+          if (!open) setMaintenanceToRenew(null);
+        }}
+        renewalFrom={maintenanceToRenew}
+      />
 
       {/* AI Assistant - Integrated at the end to avoid overflow issues */}
       <DashboardAI />
