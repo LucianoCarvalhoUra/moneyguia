@@ -3,6 +3,14 @@ import type { Database } from '@/integrations/supabase/types';
 export type MaintenanceCategory = 'vehicle' | 'residential' | 'other';
 export type MaintenanceType = 'preventive' | 'corrective' | 'inspection' | 'upgrade';
 
+export interface MaintenanceCostItem {
+  id: string;
+  description: string;
+  partsCost: number;
+  productsCost: number;
+  servicesCost: number;
+}
+
 export interface Maintenance {
   id: string;
   userId: string;
@@ -11,6 +19,7 @@ export interface Maintenance {
   title: string;
   reason: string;
   maintenanceDate: string;
+  costItems: MaintenanceCostItem[];
   partsCost: number;
   productsCost: number;
   servicesCost: number;
@@ -38,6 +47,27 @@ export type MaintenanceInsert = Database['public']['Tables']['maintenances']['In
 export type MaintenanceUpdate = Database['public']['Tables']['maintenances']['Update'];
 export type MaintenanceInput = Omit<Maintenance, 'id' | 'userId' | 'createdAt' | 'updatedAt' | 'emailNotifiedAt'>;
 
+function parseMaintenanceCostItems(value: unknown): MaintenanceCostItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== 'object') return [];
+    const raw = item as Record<string, unknown>;
+    const description = typeof raw.description === 'string' ? raw.description.trim() : '';
+    if (!description) return [];
+    const partsCost = Number(raw.parts_cost);
+    const productsCost = Number(raw.products_cost);
+    const servicesCost = Number(raw.services_cost);
+    if (![partsCost, productsCost, servicesCost].every((cost) => Number.isFinite(cost) && cost >= 0)) return [];
+    return [{
+      id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(),
+      description,
+      partsCost,
+      productsCost,
+      servicesCost,
+    }];
+  });
+}
+
 export function mapMaintenanceFromRow(row: MaintenanceRow): Maintenance {
   return {
     id: row.id,
@@ -47,6 +77,7 @@ export function mapMaintenanceFromRow(row: MaintenanceRow): Maintenance {
     title: row.title,
     reason: row.reason,
     maintenanceDate: row.maintenance_date,
+    costItems: parseMaintenanceCostItems(row.cost_items),
     partsCost: Number(row.parts_cost),
     productsCost: Number(row.products_cost),
     servicesCost: Number(row.services_cost),
@@ -78,6 +109,13 @@ export function mapMaintenanceToInsert(input: MaintenanceInput, userId: string):
     title: input.title,
     reason: input.reason,
     maintenance_date: input.maintenanceDate,
+    cost_items: input.costItems.map((item) => ({
+      id: item.id,
+      description: item.description,
+      parts_cost: item.partsCost,
+      products_cost: item.productsCost,
+      services_cost: item.servicesCost,
+    })),
     parts_cost: input.partsCost,
     products_cost: input.productsCost,
     services_cost: input.servicesCost,
@@ -104,6 +142,13 @@ export function mapMaintenanceToUpdate(input: Partial<MaintenanceInput>): Mainte
   if (input.title !== undefined) update.title = input.title;
   if (input.reason !== undefined) update.reason = input.reason;
   if (input.maintenanceDate !== undefined) update.maintenance_date = input.maintenanceDate;
+  if (input.costItems !== undefined) update.cost_items = input.costItems.map((item) => ({
+    id: item.id,
+    description: item.description,
+    parts_cost: item.partsCost,
+    products_cost: item.productsCost,
+    services_cost: item.servicesCost,
+  }));
   if (input.partsCost !== undefined) update.parts_cost = input.partsCost;
   if (input.productsCost !== undefined) update.products_cost = input.productsCost;
   if (input.servicesCost !== undefined) update.services_cost = input.servicesCost;

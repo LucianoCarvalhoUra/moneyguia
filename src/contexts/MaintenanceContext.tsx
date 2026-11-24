@@ -98,6 +98,13 @@ export function MaintenanceProvider({ children }: { children: ReactNode }) {
         title: input.title,
         reason: input.reason,
         maintenance_date: input.maintenanceDate,
+        cost_items: input.costItems.map((item) => ({
+          id: item.id,
+          description: item.description,
+          parts_cost: item.partsCost,
+          products_cost: item.productsCost,
+          services_cost: item.servicesCost,
+        })),
         parts_cost: input.partsCost,
         products_cost: input.productsCost,
         services_cost: input.servicesCost,

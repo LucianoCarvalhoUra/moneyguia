@@ -665,6 +665,7 @@ export type Database = {
         Row: {
           category: "vehicle" | "residential" | "other"
           company_name: string | null
+          cost_items: Json
           created_at: string
           email_notified_at: string | null
           has_warranty: boolean
@@ -694,6 +695,7 @@ export type Database = {
         Insert: {
           category: "vehicle" | "residential" | "other"
           company_name?: string | null
+          cost_items?: Json
           created_at?: string
           email_notified_at?: string | null
           has_warranty?: boolean
@@ -723,6 +725,7 @@ export type Database = {
         Update: {
           category?: "vehicle" | "residential" | "other"
           company_name?: string | null
+          cost_items?: Json
           created_at?: string
           email_notified_at?: string | null
           has_warranty?: boolean

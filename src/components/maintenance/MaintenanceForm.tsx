@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
-import { CalendarClock, Car, Hammer, ShieldCheck, Wrench } from 'lucide-react';
+import { CalendarClock, Car, Hammer, Plus, ShieldCheck, Trash2, Wrench } from 'lucide-react';
 import { useMaintenance } from '@/contexts/MaintenanceContext';
-import type { Maintenance, MaintenanceCategory, MaintenanceInput, MaintenanceType } from '@/types/maintenance';
-import { addDaysToIsoDate, addMonthsToIsoDate, calculateMaintenanceTotal } from '../../../supabase/functions/_shared/maintenanceRules';
+import type { Maintenance, MaintenanceCategory, MaintenanceCostItem, MaintenanceInput, MaintenanceType } from '@/types/maintenance';
+import {
+  addDaysToIsoDate,
+  addMonthsToIsoDate,
+  createLegacyMaintenanceCostItem,
+  removeEmptyMaintenanceCostItems,
+  summarizeMaintenanceCostItems,
+  validateMaintenanceCostItems,
+} from '../../../supabase/functions/_shared/maintenanceRules';
 import { Button } from '@/components/ui/button';
 import { CalculatorPopover } from '@/components/ui/calculator-popover';
 import { DateInputBR } from '@/components/ui/date-input-br';
@@ -30,6 +37,25 @@ const formatMoneyInput = (value: string) => {
 const formatCurrency = (value: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 
+interface MaintenanceCostItemDraft {
+  id: string;
+  description: string;
+  partsCost: string;
+  productsCost: string;
+  servicesCost: string;
+}
+
+const makeCostItemDraft = (item?: MaintenanceCostItem): MaintenanceCostItemDraft => ({
+  id: item?.id || crypto.randomUUID(),
+  description: item?.description || '',
+  partsCost: formatMoneyInput(item ? String(Math.round(item.partsCost * 100)) : ''),
+  productsCost: formatMoneyInput(item ? String(Math.round(item.productsCost * 100)) : ''),
+  servicesCost: formatMoneyInput(item ? String(Math.round(item.servicesCost * 100)) : ''),
+});
+
+const calculateCostDraftTotal = (item: MaintenanceCostItemDraft) =>
+  parseMoney(item.partsCost) + parseMoney(item.productsCost) + parseMoney(item.servicesCost);
+
 function formatContact(value: string) {
   if (value.includes('@')) return value;
   const digits = value.replace(/\D/g, '').slice(0, 11);
@@ -51,9 +77,7 @@ export default function MaintenanceForm({
   const [title, setTitle] = useState('');
   const [reason, setReason] = useState('');
   const [maintenanceDate, setMaintenanceDate] = useState(todayIso());
-  const [partsCost, setPartsCost] = useState('R$ 0,00');
-  const [productsCost, setProductsCost] = useState('R$ 0,00');
-  const [servicesCost, setServicesCost] = useState('R$ 0,00');
+  const [costItems, setCostItems] = useState<MaintenanceCostItemDraft[]>([makeCostItemDraft()]);
   const [hasWarranty, setHasWarranty] = useState(false);
   const [warrantyMonths, setWarrantyMonths] = useState('');
   const [warrantyUntil, setWarrantyUntil] = useState('');
@@ -81,9 +105,7 @@ export default function MaintenanceForm({
       setTitle('');
       setReason('');
       setMaintenanceDate(todayIso());
-      setPartsCost('R$ 0,00');
-      setProductsCost('R$ 0,00');
-      setServicesCost('R$ 0,00');
+      setCostItems([makeCostItemDraft()]);
       setHasWarranty(false);
       setWarrantyMonths('');
       setWarrantyUntil('');
@@ -107,9 +129,23 @@ export default function MaintenanceForm({
     setTitle(source.title);
     setReason(source.reason);
     setMaintenanceDate(isRenewal ? todayIso() : source.maintenanceDate);
-    setPartsCost(formatMoneyInput(isRenewal ? '' : String(Math.round(source.partsCost * 100))));
-    setProductsCost(formatMoneyInput(isRenewal ? '' : String(Math.round(source.productsCost * 100))));
-    setServicesCost(formatMoneyInput(isRenewal ? '' : String(Math.round(source.servicesCost * 100))));
+    if (isRenewal) {
+      setCostItems([makeCostItemDraft()]);
+    } else if (source.costItems.length > 0) {
+      setCostItems(source.costItems.map(makeCostItemDraft));
+    } else {
+      const legacyItems = createLegacyMaintenanceCostItem(source.partsCost, source.productsCost, source.servicesCost)
+        .map((item) => ({
+          id: item.id,
+          description: item.description,
+          partsCost: item.partsCost,
+          productsCost: item.productsCost,
+          servicesCost: item.servicesCost,
+        }));
+      setCostItems(legacyItems.length > 0
+        ? legacyItems.map(makeCostItemDraft)
+        : [makeCostItemDraft()]);
+    }
     setHasWarranty(source.hasWarranty);
     setWarrantyMonths(source.warrantyMonths?.toString() || '');
     setWarrantyUntil(isRenewal ? '' : source.warrantyUntil || '');
@@ -139,12 +175,36 @@ export default function MaintenanceForm({
     setNextMaintenanceDate(addDaysToIsoDate(maintenanceDate, days));
   }, [isRecurring, maintenanceDate, recurrenceIntervalDays, nextDateEdited]);
 
-  const totalCost = useMemo(
-    () => calculateMaintenanceTotal(parseMoney(partsCost), parseMoney(productsCost), parseMoney(servicesCost)),
-    [partsCost, productsCost, servicesCost],
+  const costDrafts = useMemo(() => costItems.map((item) => ({
+    id: item.id,
+    description: item.description,
+    partsCost: parseMoney(item.partsCost),
+    productsCost: parseMoney(item.productsCost),
+    servicesCost: parseMoney(item.servicesCost),
+  })), [costItems]);
+
+  const activeCostDrafts = useMemo(
+    () => removeEmptyMaintenanceCostItems(costDrafts),
+    [costDrafts],
   );
 
-  const updateCurrency = (setter: (value: string) => void) => (value: string) => setter(formatMoneyInput(value));
+  const costSummary = useMemo(() => {
+    try {
+      validateMaintenanceCostItems(activeCostDrafts);
+      return summarizeMaintenanceCostItems(activeCostDrafts);
+    } catch {
+      return { partsCost: 0, productsCost: 0, servicesCost: 0, totalCost: 0 };
+    }
+  }, [activeCostDrafts]);
+
+  const updateCostItem = (id: string, field: 'description' | 'partsCost' | 'productsCost' | 'servicesCost', value: string) => {
+    setCostItems((current) => current.map((item) => {
+      if (item.id !== id) return item;
+      return field === 'description'
+        ? { ...item, description: value }
+        : { ...item, [field]: formatMoneyInput(value) };
+    }));
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -171,16 +231,36 @@ export default function MaintenanceForm({
       return;
     }
 
+    try {
+      validateMaintenanceCostItems(activeCostDrafts);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Custos inválidos.';
+      toast.error(message === 'Cost item description is required'
+        ? 'Informe a descrição de cada linha que possui custo.'
+        : 'Informe valores de custo válidos e não negativos.');
+      return;
+    }
+
+    const normalizedCostItems = activeCostDrafts.map((item) => ({
+      id: item.id,
+      description: item.description.trim(),
+      partsCost: item.partsCost,
+      productsCost: item.productsCost,
+      servicesCost: item.servicesCost,
+    }));
+    const summary = summarizeMaintenanceCostItems(normalizedCostItems);
+
     const input: MaintenanceInput = {
       category,
       maintenanceType,
       title: title.trim(),
       reason: reason.trim(),
       maintenanceDate,
-      partsCost: parseMoney(partsCost),
-      productsCost: parseMoney(productsCost),
-      servicesCost: parseMoney(servicesCost),
-      totalCost,
+      costItems: normalizedCostItems,
+      partsCost: summary.partsCost,
+      productsCost: summary.productsCost,
+      servicesCost: summary.servicesCost,
+      totalCost: summary.totalCost,
       hasWarranty,
       warrantyMonths: hasWarranty && warrantyMonths ? Number(warrantyMonths) : null,
       warrantyUntil: hasWarranty ? warrantyUntil || null : null,
@@ -290,24 +370,85 @@ export default function MaintenanceForm({
             </div>
 
             {sectionTitle(Hammer, 'Custos')}
-            <div className="grid gap-4 sm:grid-cols-3">
-              {([
-                ['Peças', partsCost, updateCurrency(setPartsCost)],
-                ['Produtos / insumos', productsCost, updateCurrency(setProductsCost)],
-                ['Serviços / mão de obra', servicesCost, updateCurrency(setServicesCost)],
-              ] as const).map(([label, value, onChange]) => (
-                <div key={label} className="space-y-1.5">
-                  <Label className={labelClass}>{label}</Label>
-                  <div className="flex items-center gap-1">
-                    <Input inputMode="numeric" value={value} onChange={(event) => onChange(event.target.value)} className={`${fieldClass} text-right font-semibold`} placeholder="R$ 0,00" />
-                    <CalculatorPopover currentValue={value} onConfirm={onChange} />
-                  </div>
-                </div>
-              ))}
+            <div className="overflow-x-auto rounded-xl border border-border/60">
+              <table className="w-full min-w-[760px] text-sm">
+                <thead className="bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 text-left">Descrição *</th>
+                    <th className="w-36 px-2 py-2 text-right">Peças</th>
+                    <th className="w-40 px-2 py-2 text-right">Produtos / insumos</th>
+                    <th className="w-40 px-2 py-2 text-right">Serviços / mão de obra</th>
+                    <th className="w-32 px-2 py-2 text-right">Total</th>
+                    <th className="w-12 px-2 py-2" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {costItems.map((item) => {
+                    const lineTotal = calculateCostDraftTotal(item);
+                    return (
+                      <tr key={item.id} className="border-t border-border/50">
+                        <td className="px-3 py-2">
+                          <Input
+                            value={item.description}
+                            onChange={(event) => updateCostItem(item.id, 'description', event.target.value)}
+                            className="h-9"
+                            placeholder="Ex.: Óleo do radiador"
+                            maxLength={300}
+                          />
+                        </td>
+                        {(['partsCost', 'productsCost', 'servicesCost'] as const).map((field) => (
+                          <td key={field} className="px-2 py-2">
+                            <div className="flex items-center gap-1">
+                              <Input
+                                inputMode="numeric"
+                                value={item[field]}
+                                onChange={(event) => updateCostItem(item.id, field, event.target.value)}
+                                className="h-9 text-right font-semibold"
+                                placeholder="R$ 0,00"
+                              />
+                              <CalculatorPopover
+                                currentValue={item[field]}
+                                onConfirm={(value) => updateCostItem(item.id, field, value)}
+                              />
+                            </div>
+                          </td>
+                        ))}
+                        <td className="px-2 py-2 text-right font-semibold text-foreground">{formatCurrency(lineTotal)}</td>
+                        <td className="px-2 py-2 text-center">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Remover linha"
+                            className="h-8 w-8 text-destructive hover:bg-destructive/10"
+                            onClick={() => setCostItems((current) => current.length === 1
+                              ? [makeCostItemDraft()]
+                              : current.filter((currentItem) => currentItem.id !== item.id))}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCostItems((current) => [...current, makeCostItemDraft()])}
+            >
+              <Plus className="mr-2 h-4 w-4" /> Adicionar item
+            </Button>
             <div className="flex items-center justify-between rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
-              <span className="text-sm font-semibold text-muted-foreground">Valor total</span>
-              <span className="text-lg font-bold text-primary">{formatCurrency(totalCost)}</span>
+              <div className="grid gap-1 text-xs text-muted-foreground sm:grid-cols-3 sm:gap-6">
+                <span>Peças: <strong className="text-foreground">{formatCurrency(costSummary.partsCost)}</strong></span>
+                <span>Produtos: <strong className="text-foreground">{formatCurrency(costSummary.productsCost)}</strong></span>
+                <span>Serviços: <strong className="text-foreground">{formatCurrency(costSummary.servicesCost)}</strong></span>
+              </div>
+              <span className="ml-4 text-lg font-bold text-primary">{formatCurrency(costSummary.totalCost)}</span>
             </div>
 
             {sectionTitle(ShieldCheck, 'Garantia & prestador')}

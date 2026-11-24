@@ -33,6 +33,73 @@ export function calculateMaintenanceTotal(parts: number, products: number, servi
   return Math.round((parts + products + services + Number.EPSILON) * 100) / 100;
 }
 
+export interface MaintenanceCostItemInput {
+  id: string;
+  description: string;
+  partsCost: number;
+  productsCost: number;
+  servicesCost: number;
+}
+
+export interface MaintenanceCostSummary {
+  partsCost: number;
+  productsCost: number;
+  servicesCost: number;
+  totalCost: number;
+}
+
+export function removeEmptyMaintenanceCostItems(items: MaintenanceCostItemInput[]): MaintenanceCostItemInput[] {
+  return items.filter((item) =>
+    item.description.trim().length > 0 ||
+    item.partsCost !== 0 ||
+    item.productsCost !== 0 ||
+    item.servicesCost !== 0
+  );
+}
+
+export function validateMaintenanceCostItems(items: MaintenanceCostItemInput[]): void {
+  for (const item of items) {
+    if ([item.partsCost, item.productsCost, item.servicesCost].some((value) =>
+      !Number.isFinite(value) || value < 0
+    )) {
+      throw new RangeError('Maintenance costs must be finite, non-negative amounts');
+    }
+    if (!item.description.trim()) {
+      throw new RangeError('Cost item description is required');
+    }
+  }
+}
+
+export function summarizeMaintenanceCostItems(items: MaintenanceCostItemInput[]): MaintenanceCostSummary {
+  const activeItems = removeEmptyMaintenanceCostItems(items);
+  validateMaintenanceCostItems(activeItems);
+  const partsCost = Math.round((activeItems.reduce((sum, item) => sum + item.partsCost, 0) + Number.EPSILON) * 100) / 100;
+  const productsCost = Math.round((activeItems.reduce((sum, item) => sum + item.productsCost, 0) + Number.EPSILON) * 100) / 100;
+  const servicesCost = Math.round((activeItems.reduce((sum, item) => sum + item.servicesCost, 0) + Number.EPSILON) * 100) / 100;
+  return {
+    partsCost,
+    productsCost,
+    servicesCost,
+    totalCost: calculateMaintenanceTotal(partsCost, productsCost, servicesCost),
+  };
+}
+
+export function createLegacyMaintenanceCostItem(
+  partsCost: number,
+  productsCost: number,
+  servicesCost: number,
+): MaintenanceCostItemInput[] {
+  const summary = calculateMaintenanceTotal(partsCost, productsCost, servicesCost);
+  if (summary === 0) return [];
+  return [{
+    id: 'legacy-maintenance-costs',
+    description: 'Custos anteriores sem detalhamento',
+    partsCost,
+    productsCost,
+    servicesCost,
+  }];
+}
+
 export function isMaintenanceEmailDue(nextDate: string, daysBefore: number, today: string): boolean {
   return addDaysToIsoDate(nextDate, -Math.max(0, daysBefore)) <= today;
 }
