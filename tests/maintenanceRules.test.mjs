@@ -160,7 +160,7 @@ test('mapeia vínculo de veículo e itens para a persistência sem duplicar cust
   assert.deepEqual(inserted.items, [{
     id: 'service',
     description: 'Mão de obra',
-    type: 'services',
+    item_type: 'services',
     quantity: 3.5,
     unit_price: 10,
     total_price: 35,
@@ -239,8 +239,8 @@ test('carrega linhas antigas em itens unitários sem perder os agregados ao edit
   ]);
   const update = mapMaintenanceToUpdate({ ...loaded, items: loaded.items });
   assert.deepEqual(update.items, [
-    { id: 'legacy-row-products', description: 'Troca de óleo', type: 'products', quantity: 1, unit_price: 20, total_price: 20 },
-    { id: 'legacy-row-services', description: 'Troca de óleo', type: 'services', quantity: 1, unit_price: 35, total_price: 35 },
+    { id: 'legacy-row-products', description: 'Troca de óleo', item_type: 'products', quantity: 1, unit_price: 20, total_price: 20 },
+    { id: 'legacy-row-services', description: 'Troca de óleo', item_type: 'services', quantity: 1, unit_price: 35, total_price: 35 },
   ]);
   assert.deepEqual(update.cost_items, [
     { id: 'legacy-row-products', description: 'Troca de óleo', parts_cost: 0, products_cost: 20, services_cost: 0 },
@@ -249,6 +249,30 @@ test('carrega linhas antigas em itens unitários sem perder os agregados ao edit
   assert.equal(update.products_cost, 20);
   assert.equal(update.services_cost, 35);
   assert.equal(update.total_cost, 55);
+
+  const reloaded = mapMaintenanceFromRow({
+    ...legacyRow,
+    items: [{
+      id: 'service',
+      description: 'Mão de obra',
+      item_type: 'services',
+      quantity: 3.5,
+      unit_price: 10,
+      total_price: 35,
+    }],
+    cost_items: [],
+    products_cost: 0,
+    services_cost: 35,
+    total_cost: 35,
+  });
+  assert.deepEqual(reloaded.items, [{
+    id: 'service',
+    description: 'Mão de obra',
+    type: 'services',
+    quantity: 3.5,
+    unitPrice: 10,
+    totalPrice: 35,
+  }]);
 });
 
 test('exibe mensagem detalhada de erro do Supabase', () => {
@@ -269,6 +293,10 @@ test('migration e script do Editor SQL preservam FK opcional e isolamento por us
 
   assert.match(migration, /ADD COLUMN IF NOT EXISTS vehicle_id UUID\s+REFERENCES public\.maintenance_vehicles\(id\) ON DELETE SET NULL/);
   assert.match(migration, /ADD COLUMN IF NOT EXISTS items JSONB NOT NULL DEFAULT '\[\]'::jsonb/);
+  assert.match(migration, /item->>'item_type'/);
+  assert.doesNotMatch(migration, /item->>'type'/);
+  assert.match(migration, /COALESCE\(NULLIF\(legacy\.value->>'id', ''\), 'legacy-' \|\| legacy\.ordinality\) \|\| '-' \|\| item_type/);
+  assert.ok(migration.indexOf('CREATE TRIGGER maintenances_set_totals_and_updated_at') < migration.indexOf('UPDATE public.maintenances'));
   assert.match(migration, /USING \(auth\.uid\(\) = user_id\)/);
   assert.match(migration, /WITH CHECK \(auth\.uid\(\) = user_id\)/);
   assert.match(migration, /IF NEW\.category <> 'vehicle' THEN\s+NEW\.vehicle_id := NULL/);

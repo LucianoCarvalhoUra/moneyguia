@@ -414,10 +414,10 @@ export default function MaintenanceForm({
                 <thead className="bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 text-left">Descrição *</th>
-                    <th className="w-36 px-2 py-2 text-left">Tipo</th>
+                    <th className="w-36 px-2 py-2 text-left">Tipo do item</th>
                     <th className="w-24 px-2 py-2 text-right">Quantidade</th>
-                    <th className="w-40 px-2 py-2 text-right">Preço unitário</th>
-                    <th className="w-32 px-2 py-2 text-right">Subtotal</th>
+                    <th className="w-40 px-2 py-2 text-right">Preço unitário (R$)</th>
+                    <th className="w-32 px-2 py-2 text-right">Subtotal (R$)</th>
                     <th className="w-12 px-2 py-2" />
                   </tr>
                 </thead>
@@ -442,9 +442,9 @@ export default function MaintenanceForm({
                           >
                             <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="parts">Peças</SelectItem>
-                              <SelectItem value="products">Produtos / insumos</SelectItem>
-                              <SelectItem value="services">Serviços</SelectItem>
+                              <SelectItem value="parts">Peça</SelectItem>
+                              <SelectItem value="products">Produto / Insumo</SelectItem>
+                              <SelectItem value="services">Serviço / Mão de Obra</SelectItem>
                             </SelectContent>
                           </Select>
                         </td>
@@ -509,7 +509,10 @@ export default function MaintenanceForm({
                 <span>Produtos: <strong className="text-foreground">{formatCurrency(costSummary.productsCost)}</strong></span>
                 <span>Serviços: <strong className="text-foreground">{formatCurrency(costSummary.servicesCost)}</strong></span>
               </div>
-              <span className="ml-4 text-lg font-bold text-primary">{formatCurrency(costSummary.totalCost)}</span>
+              <span className="ml-4 text-right text-lg font-bold text-primary">
+                <span className="block text-xs font-semibold uppercase tracking-wider">Total Geral</span>
+                {formatCurrency(costSummary.totalCost)}
+              </span>
             </div>
 
             {sectionTitle(ShieldCheck, 'Garantia & prestador')}

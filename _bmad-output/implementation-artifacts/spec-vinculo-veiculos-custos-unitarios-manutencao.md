@@ -71,6 +71,8 @@ context: []
 - A trigger valida propriedade do veículo, zera `vehicle_id` em categorias não veiculares e usa os agregados legados como fallback para JSON legado inválido.
 - A interface de Configurações cadastra, lista e remove veículos com confirmação; bloqueia mutações durante o carregamento para evitar corridas. Respostas antigas de carregamento são ignoradas.
 - O formulário usa descrição, tipo, quantidade decimal, preço unitário e subtotal calculado. O payload persiste `items` e mantém `cost_items` em formato legado para compatibilidade.
+- O JSONB `items` usa a chave `item_type` exigida no contrato; os tipos de domínio seguem camelCase e são convertidos nos mapeadores.
+- Rótulos da tabela informam valores em R$, tipos de item completos e Total Geral.
 - O script completo para uso manual está em `supabase/sql-editor/maintenance_vehicles_and_unit_costs.sql`; ele espelha a migration e é coberto por teste de consistência.
 - Testes focados cobrem cálculo decimal/overflow, somas por tipo, conversão legada sem duplicidade, vínculo opcional, payloads de insert/update/renovação e mensagens de erro do Supabase.
 - Verificação de banco real não foi possível no ambiente: `psql` e `supabase` CLI não estão disponíveis. Nenhuma migration remota foi aplicada.
@@ -104,6 +106,10 @@ context: []
 - `false` — Exclusões em `.lovable/` e README modificadas já existiam no worktree e não foram causadas pela implementação desta especificação; não há relação com os arquivos da feature.
 - `false` — Edição, duplicidade de placa, unidade de medida e validação da próxima data não estão nos critérios congelados nem no Intent; não foram assumidas como requisitos.
 - `defer` (médio; talvez-falso) — Execução real da migration/FK/RLS/trigger/RPC ainda não foi possível; a validação exige PostgreSQL/Supabase descartável e já consta em `deferred-work.md`.
+- `medium` — Patch aplicado: IDs gerados ao converter custos legados agora recebem sufixo do tipo do item, evitando IDs/keys duplicados quando uma linha antiga possui mais de uma categoria de custo.
+- `medium` — Patch aplicado: backfill de `items` foi movido para depois da instalação do trigger novo, evitando que o trigger legado rejeite registros inválidos antes da conversão segura para agregados.
+- `medium` — Patch aplicado: JSONB passou a persistir e carregar a chave `item_type` exatamente como definida no contrato; teste de round-trip cobre o formato.
+- `medium` — Patch aplicado: cabeçalhos agora incluem “Tipo do item”, unidade monetária e “Total Geral” conforme a interface solicitada.
 
 ## Design Notes
 

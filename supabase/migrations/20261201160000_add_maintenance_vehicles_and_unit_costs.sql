@@ -77,9 +77,9 @@ BEGIN
   IF NOT has_invalid_legacy_items THEN
     SELECT jsonb_agg(
     jsonb_build_object(
-      'id', COALESCE(NULLIF(legacy.value->>'id', ''), 'legacy-' || legacy.ordinality || '-' || item_type),
+      'id', COALESCE(NULLIF(legacy.value->>'id', ''), 'legacy-' || legacy.ordinality) || '-' || item_type,
       'description', COALESCE(NULLIF(BTRIM(legacy.value->>'description'), ''), 'Custos anteriores sem detalhamento'),
-      'type', item_type,
+      'item_type', item_type,
       'quantity', 1,
       'unit_price', ROUND(item_cost, 2),
       'total_price', ROUND(item_cost, 2)
@@ -112,7 +112,7 @@ BEGIN
     jsonb_build_object(
       'id', 'legacy-' || item_type,
       'description', 'Custos anteriores sem detalhamento',
-      'type', item_type,
+      'item_type', item_type,
       'quantity', 1,
       'unit_price', ROUND(item_cost, 2),
       'total_price', ROUND(item_cost, 2)
@@ -132,15 +132,6 @@ BEGIN
   RETURN COALESCE(converted_items, '[]'::jsonb);
 END;
 $$;
-
-UPDATE public.maintenances
-SET items = public.maintenance_items_from_legacy(
-  cost_items,
-  parts_cost,
-  products_cost,
-  services_cost
-)
-WHERE items IS NULL OR items = '[]'::jsonb;
 
 CREATE OR REPLACE FUNCTION public.set_maintenance_totals_and_updated_at()
 RETURNS TRIGGER
@@ -213,7 +204,7 @@ BEGIN
       END IF;
 
       item_description := NULLIF(BTRIM(COALESCE(item->>'description', '')), '');
-      item_type := item->>'type';
+      item_type := item->>'item_type';
       IF item_description IS NULL THEN
         RAISE EXCEPTION 'Maintenance item description is required';
       END IF;
@@ -243,7 +234,7 @@ BEGIN
       normalized_items := normalized_items || jsonb_build_array(jsonb_build_object(
         'id', item_id,
         'description', item_description,
-        'type', item_type,
+        'item_type', item_type,
         'quantity', item_quantity,
         'unit_price', item_unit_price,
         'total_price', item_total
@@ -300,6 +291,15 @@ CREATE TRIGGER maintenances_set_totals_and_updated_at
 BEFORE INSERT OR UPDATE ON public.maintenances
 FOR EACH ROW
 EXECUTE FUNCTION public.set_maintenance_totals_and_updated_at();
+
+UPDATE public.maintenances
+SET items = public.maintenance_items_from_legacy(
+  cost_items,
+  parts_cost,
+  products_cost,
+  services_cost
+)
+WHERE items IS NULL OR items = '[]'::jsonb;
 
 CREATE OR REPLACE FUNCTION public.renew_maintenance(
   p_previous_id UUID,

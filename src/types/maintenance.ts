@@ -63,7 +63,7 @@ function parseMaintenanceItems(value: unknown): MaintenanceItem[] {
     if (!item || typeof item !== 'object') return [];
     const raw = item as Record<string, unknown>;
     const description = typeof raw.description === 'string' ? raw.description.trim() : '';
-    const type = raw.type;
+    const type = raw.item_type;
     const quantity = Number(raw.quantity);
     const unitPrice = Number(raw.unit_price);
     if (
@@ -92,7 +92,7 @@ function mapMaintenanceItemsToDatabase(items: MaintenanceItem[]) {
   return items.map((item) => ({
     id: item.id,
     description: item.description,
-    type: item.type,
+    item_type: item.type,
     quantity: item.quantity,
     unit_price: item.unitPrice,
     total_price: calculateMaintenanceItemTotal(item.quantity, item.unitPrice),
