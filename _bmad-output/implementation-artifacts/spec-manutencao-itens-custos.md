@@ -2,7 +2,7 @@
 title: 'Detalhar custos de manutenção por item'
 type: 'feature'
 created: '2026-11-24'
-status: 'done'
+status: 'in-review'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '32b961a485234e2cc5893f1f74987abef38c12f7'
