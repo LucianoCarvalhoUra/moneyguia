@@ -2,6 +2,24 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Local: Abrir MoneyGuia (Manutenção)",
+      "type": "shell",
+      "command": "Start-Process ([System.Uri]::new((Join-Path $PWD 'MoneyGuia.html')).AbsoluteUri + '#/maintenances')",
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "shell": {
+          "executable": "powershell.exe",
+          "args": ["-NoProfile", "-Command"]
+        }
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
       "label": "Git: Enviar Tudo (Add + Commit + Push)",
       "type": "shell",
       "command": "git add . && git commit -m \"${input:commitMessage}\" && git push",

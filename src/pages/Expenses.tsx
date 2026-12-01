@@ -1,4 +1,4 @@
-﻿﻿import { useState, useMemo, useEffect } from 'react';
+﻿import { useState, useMemo, useEffect } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useFinance } from '@/contexts/FinanceContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -24,7 +24,7 @@ import {
 } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { format, isBefore, startOfDay, parseISO } from 'date-fns';
+import { format, isBefore, startOfDay, parseISO, addMonths } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Search, Plus, Pencil, Trash2, Calendar, Filter, X, ChevronLeft, ChevronRight, History, CalendarClock, CalendarDays, Copy, Check, ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -316,10 +316,20 @@ export default function Expenses() {
 
   const handleDuplicate = (expense: Expense) => {
     setEditingExpense(null);
+    const rawDue = expense.dueDate || (expense as any).due_date;
+    let baseDueDate: Date;
+    if (rawDue instanceof Date) {
+      baseDueDate = new Date(rawDue.getFullYear(), rawDue.getMonth(), rawDue.getDate(), 12);
+    } else if (rawDue) {
+      const [y, m, d] = String(rawDue).split('T')[0].split('-').map(Number);
+      baseDueDate = new Date(y, m - 1, d, 12);
+    } else {
+      baseDueDate = new Date();
+    }
+
     setDuplicatingExpense({
       ...expense,
-      description: `${expense.description} (Cópia)`,
-      dueDate: new Date(),
+      dueDate: addMonths(baseDueDate, 1),
       isPaid: false,
     });
     setIsFormOpen(true);

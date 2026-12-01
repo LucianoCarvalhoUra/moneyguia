@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useFinance } from '@/contexts/FinanceContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -548,6 +548,7 @@ export default function ExpenseForm({ open, onOpenChange, expense, initialData }
             const nextDueDateStr = format(nextDueDate, 'yyyy-MM-dd');
             futureExpenses.push({
               ...payload,
+              user_id: expense.userId || (await supabase.auth.getUser()).data.user?.id,
               due_date: nextDueDateStr,
               expense_date: nextDueDateStr,
               is_paid: false,
@@ -591,6 +592,7 @@ export default function ExpenseForm({ open, onOpenChange, expense, initialData }
              
              newExpenses.push({
                ...payload,
+               user_id: authUser?.id,
                due_date: nextDueDateStr,
                expense_date: nextDueDateStr,
                is_paid: i === 0 ? isPaid : false,
