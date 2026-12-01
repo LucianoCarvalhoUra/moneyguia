@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from 'react';
+import { useState, useEffect, type FormEvent } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useFinance } from '@/contexts/FinanceContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { User, Shield, Loader2, Bell, Bot, Sparkles, CalendarClock, Mail, Send, Palette, Check } from 'lucide-react';
+import { User, Shield, Loader2, Bell, Bot, Sparkles, CalendarClock, Mail, Send, Palette, Check, Car, Trash2 } from 'lucide-react';
 import UnifiedCategoryManager from '../components/settings/UnifiedCategoryManager';
 import EmailSmtpSettings from '@/components/settings/EmailSmtpSettings';
 import NotificationAlertsSettings from '@/components/settings/NotificationAlertsSettings';
@@ -26,6 +26,8 @@ import { cn } from '@/lib/utils';
 import { Lock } from 'lucide-react';
 import { APP_VERSION, LAST_UPDATE } from '@/config/version';
 import { COLOR_PRESETS, getSavedBrandColor, saveBrandColor } from '@/lib/colorTheme';
+import { useMaintenance } from '@/contexts/MaintenanceContext';
+import { getMaintenanceErrorMessage } from '../../supabase/functions/_shared/maintenanceRules';
 
 interface Profile {
   name: string;
@@ -35,6 +37,7 @@ interface Profile {
 export default function Settings() {
   const { user, hasFeatureAccess } = useAuth();
   const { expenses, updateExpense, categories } = useFinance();
+  const { vehicles, isVehiclesLoading, addVehicle, removeVehicle } = useMaintenance();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [alertDays, setAlertDays] = useState('2');
@@ -50,9 +53,48 @@ export default function Settings() {
   const [isSavingEmail, setIsSavingEmail] = useState(false);
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [brandColor, setBrandColor] = useState(getSavedBrandColor);
+  const [vehicleName, setVehicleName] = useState('');
+  const [vehiclePlate, setVehiclePlate] = useState('');
+  const [isSavingVehicle, setIsSavingVehicle] = useState(false);
+  const [removingVehicleId, setRemovingVehicleId] = useState<string | null>(null);
 
   const handleBrandColorChange = (color: string) => {
     setBrandColor(saveBrandColor(color));
+  };
+
+  const handleAddVehicle = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!vehicleName.trim()) {
+      toast.error('Informe a identificação do veículo.');
+      return;
+    }
+    setIsSavingVehicle(true);
+    try {
+      await addVehicle(vehicleName, vehiclePlate || null);
+      setVehicleName('');
+      setVehiclePlate('');
+      toast.success('Veículo cadastrado.');
+    } catch (error) {
+      toast.error(`Não foi possível cadastrar o veículo: ${getMaintenanceErrorMessage(error)}`);
+    } finally {
+      setIsSavingVehicle(false);
+    }
+  };
+
+  const handleRemoveVehicle = async (id: string) => {
+    const vehicle = vehicles.find((item) => item.id === id);
+    if (!vehicle || !window.confirm(`Remover ${vehicle.name}? As manutenções serão mantidas sem vínculo com este veículo.`)) {
+      return;
+    }
+    setRemovingVehicleId(id);
+    try {
+      await removeVehicle(id);
+      toast.success('Veículo removido. As manutenções associadas foram preservadas.');
+    } catch (error) {
+      toast.error(`Não foi possível remover o veículo: ${getMaintenanceErrorMessage(error)}`);
+    } finally {
+      setRemovingVehicleId(null);
+    }
   };
 
   useEffect(() => {
@@ -315,6 +357,80 @@ export default function Settings() {
                 <Input value={profile?.email || ''} disabled className="bg-muted" />
               </div>
             </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Car className="h-5 w-5 text-primary" />
+            Veículos
+          </CardTitle>
+          <CardDescription>Cadastre veículos para vinculá-los aos registros de manutenção.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form onSubmit={handleAddVehicle} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+            <div className="space-y-2">
+              <Label htmlFor="maintenance-vehicle-name">Identificação *</Label>
+              <Input
+                id="maintenance-vehicle-name"
+                value={vehicleName}
+                onChange={(event) => setVehicleName(event.target.value)}
+                placeholder="Ex.: Toyota Corolla 2022"
+                maxLength={120}
+                required
+                disabled={isVehiclesLoading || isSavingVehicle}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="maintenance-vehicle-plate">Placa (opcional)</Label>
+              <Input
+                id="maintenance-vehicle-plate"
+                value={vehiclePlate}
+                onChange={(event) => setVehiclePlate(event.target.value)}
+                placeholder="ABC1D23"
+                maxLength={12}
+                disabled={isVehiclesLoading || isSavingVehicle}
+              />
+            </div>
+            <div className="flex items-end">
+              <Button type="submit" disabled={isSavingVehicle || isVehiclesLoading}>
+                {isSavingVehicle && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Cadastrar veículo
+              </Button>
+            </div>
+          </form>
+
+          {isVehiclesLoading ? (
+            <div className="flex justify-center py-3">
+              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+            </div>
+          ) : vehicles.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nenhum veículo cadastrado.</p>
+          ) : (
+            <ul className="divide-y rounded-lg border">
+              {vehicles.map((vehicle) => (
+                <li key={vehicle.id} className="flex items-center gap-3 px-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{vehicle.name}</p>
+                    {vehicle.plate && <p className="text-xs text-muted-foreground">{vehicle.plate}</p>}
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remover ${vehicle.name}`}
+                    onClick={() => handleRemoveVehicle(vehicle.id)}
+                    disabled={isVehiclesLoading || removingVehicleId === vehicle.id}
+                  >
+                    {removingVehicleId === vehicle.id
+                      ? <Loader2 className="h-4 w-4 animate-spin" />
+                      : <Trash2 className="h-4 w-4 text-destructive" />}
+                  </Button>
+                </li>
+              ))}
+            </ul>
           )}
         </CardContent>
       </Card>

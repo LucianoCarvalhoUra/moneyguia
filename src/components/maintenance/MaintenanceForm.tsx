@@ -2,15 +2,18 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { CalendarClock, Car, Hammer, Plus, ShieldCheck, Trash2, Wrench } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { useMaintenance } from '@/contexts/MaintenanceContext';
-import type { Maintenance, MaintenanceCategory, MaintenanceCostItem, MaintenanceInput, MaintenanceType } from '@/types/maintenance';
+import type { Maintenance, MaintenanceCategory, MaintenanceInput, MaintenanceItem, MaintenanceItemType, MaintenanceType } from '@/types/maintenance';
 import {
   addDaysToIsoDate,
   addMonthsToIsoDate,
-  createLegacyMaintenanceCostItem,
-  removeEmptyMaintenanceCostItems,
-  summarizeMaintenanceCostItems,
-  validateMaintenanceCostItems,
+  calculateMaintenanceItemTotal,
+  getMaintenanceErrorMessage,
+  parseMaintenanceQuantity,
+  removeEmptyMaintenanceItems,
+  summarizeMaintenanceItems,
+  validateMaintenanceItems,
 } from '../../../supabase/functions/_shared/maintenanceRules';
 import { Button } from '@/components/ui/button';
 import { CalculatorPopover } from '@/components/ui/calculator-popover';
@@ -37,24 +40,29 @@ const formatMoneyInput = (value: string) => {
 const formatCurrency = (value: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 
-interface MaintenanceCostItemDraft {
+interface MaintenanceItemDraft {
   id: string;
   description: string;
-  partsCost: string;
-  productsCost: string;
-  servicesCost: string;
+  type: MaintenanceItemType;
+  quantity: string;
+  unitPrice: string;
 }
 
-const makeCostItemDraft = (item?: MaintenanceCostItem): MaintenanceCostItemDraft => ({
+const makeMaintenanceItemDraft = (item?: MaintenanceItem): MaintenanceItemDraft => ({
   id: item?.id || crypto.randomUUID(),
   description: item?.description || '',
-  partsCost: formatMoneyInput(item ? String(Math.round(item.partsCost * 100)) : ''),
-  productsCost: formatMoneyInput(item ? String(Math.round(item.productsCost * 100)) : ''),
-  servicesCost: formatMoneyInput(item ? String(Math.round(item.servicesCost * 100)) : ''),
+  type: item?.type || 'parts',
+  quantity: item?.quantity.toString() || '1',
+  unitPrice: formatMoneyInput(item ? String(Math.round(item.unitPrice * 100)) : ''),
 });
 
-const calculateCostDraftTotal = (item: MaintenanceCostItemDraft) =>
-  parseMoney(item.partsCost) + parseMoney(item.productsCost) + parseMoney(item.servicesCost);
+const calculateItemDraftTotal = (item: MaintenanceItemDraft) => {
+  try {
+    return calculateMaintenanceItemTotal(parseMaintenanceQuantity(item.quantity), parseMoney(item.unitPrice));
+  } catch {
+    return 0;
+  }
+};
 
 function formatContact(value: string) {
   if (value.includes('@')) return value;
@@ -71,13 +79,14 @@ export default function MaintenanceForm({
   maintenance,
   renewalFrom,
 }: MaintenanceFormProps) {
-  const { addMaintenance, updateMaintenance, renewMaintenance } = useMaintenance();
+  const { addMaintenance, updateMaintenance, renewMaintenance, vehicles, isVehiclesLoading } = useMaintenance();
   const [category, setCategory] = useState<MaintenanceCategory>('vehicle');
   const [maintenanceType, setMaintenanceType] = useState<MaintenanceType>('preventive');
   const [title, setTitle] = useState('');
   const [reason, setReason] = useState('');
   const [maintenanceDate, setMaintenanceDate] = useState(todayIso());
-  const [costItems, setCostItems] = useState<MaintenanceCostItemDraft[]>([makeCostItemDraft()]);
+  const [vehicleId, setVehicleId] = useState<string | null>(null);
+  const [items, setItems] = useState<MaintenanceItemDraft[]>([makeMaintenanceItemDraft()]);
   const [hasWarranty, setHasWarranty] = useState(false);
   const [warrantyMonths, setWarrantyMonths] = useState('');
   const [warrantyUntil, setWarrantyUntil] = useState('');
@@ -105,7 +114,8 @@ export default function MaintenanceForm({
       setTitle('');
       setReason('');
       setMaintenanceDate(todayIso());
-      setCostItems([makeCostItemDraft()]);
+      setVehicleId(null);
+      setItems([makeMaintenanceItemDraft()]);
       setHasWarranty(false);
       setWarrantyMonths('');
       setWarrantyUntil('');
@@ -125,26 +135,17 @@ export default function MaintenanceForm({
     }
 
     setCategory(source.category);
+    setVehicleId(source.vehicleId);
     setMaintenanceType(source.maintenanceType);
     setTitle(source.title);
     setReason(source.reason);
     setMaintenanceDate(isRenewal ? todayIso() : source.maintenanceDate);
     if (isRenewal) {
-      setCostItems([makeCostItemDraft()]);
-    } else if (source.costItems.length > 0) {
-      setCostItems(source.costItems.map(makeCostItemDraft));
+      setItems([makeMaintenanceItemDraft()]);
+    } else if (source.items.length > 0) {
+      setItems(source.items.map(makeMaintenanceItemDraft));
     } else {
-      const legacyItems = createLegacyMaintenanceCostItem(source.partsCost, source.productsCost, source.servicesCost)
-        .map((item) => ({
-          id: item.id,
-          description: item.description,
-          partsCost: item.partsCost,
-          productsCost: item.productsCost,
-          servicesCost: item.servicesCost,
-        }));
-      setCostItems(legacyItems.length > 0
-        ? legacyItems.map(makeCostItemDraft)
-        : [makeCostItemDraft()]);
+      setItems([makeMaintenanceItemDraft()]);
     }
     setHasWarranty(source.hasWarranty);
     setWarrantyMonths(source.warrantyMonths?.toString() || '');
@@ -175,34 +176,38 @@ export default function MaintenanceForm({
     setNextMaintenanceDate(addDaysToIsoDate(maintenanceDate, days));
   }, [isRecurring, maintenanceDate, recurrenceIntervalDays, nextDateEdited]);
 
-  const costDrafts = useMemo(() => costItems.map((item) => ({
+  const itemDrafts = useMemo(() => items.map((item) => ({
     id: item.id,
     description: item.description,
-    partsCost: parseMoney(item.partsCost),
-    productsCost: parseMoney(item.productsCost),
-    servicesCost: parseMoney(item.servicesCost),
-  })), [costItems]);
+    type: item.type,
+    quantity: parseMaintenanceQuantity(item.quantity),
+    unitPrice: parseMoney(item.unitPrice),
+  })), [items]);
 
-  const activeCostDrafts = useMemo(
-    () => removeEmptyMaintenanceCostItems(costDrafts),
-    [costDrafts],
+  const activeItems = useMemo(
+    () => removeEmptyMaintenanceItems(itemDrafts),
+    [itemDrafts],
   );
 
   const costSummary = useMemo(() => {
     try {
-      validateMaintenanceCostItems(activeCostDrafts);
-      return summarizeMaintenanceCostItems(activeCostDrafts);
+      validateMaintenanceItems(activeItems);
+      return summarizeMaintenanceItems(activeItems);
     } catch {
       return { partsCost: 0, productsCost: 0, servicesCost: 0, totalCost: 0 };
     }
-  }, [activeCostDrafts]);
+  }, [activeItems]);
 
-  const updateCostItem = (id: string, field: 'description' | 'partsCost' | 'productsCost' | 'servicesCost', value: string) => {
-    setCostItems((current) => current.map((item) => {
+  const updateMaintenanceItem = (
+    id: string,
+    field: 'description' | 'type' | 'quantity' | 'unitPrice',
+    value: string,
+  ) => {
+    setItems((current) => current.map((item) => {
       if (item.id !== id) return item;
-      return field === 'description'
-        ? { ...item, description: value }
-        : { ...item, [field]: formatMoneyInput(value) };
+      if (field === 'unitPrice') return { ...item, unitPrice: formatMoneyInput(value) };
+      if (field === 'type') return { ...item, type: value as MaintenanceItemType };
+      return { ...item, [field]: value };
     }));
   };
 
@@ -232,23 +237,24 @@ export default function MaintenanceForm({
     }
 
     try {
-      validateMaintenanceCostItems(activeCostDrafts);
+      validateMaintenanceItems(activeItems);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Custos inválidos.';
-      toast.error(message === 'Cost item description is required'
-        ? 'Informe a descrição de cada linha que possui custo.'
-        : 'Informe valores de custo válidos e não negativos.');
+      const message = getMaintenanceErrorMessage(error);
+      toast.error(message.includes('description')
+        ? 'Informe a descrição de cada item que possui custo.'
+        : 'Informe uma quantidade maior que zero e um preço unitário válido.');
       return;
     }
 
-    const normalizedCostItems = activeCostDrafts.map((item) => ({
+    const normalizedItems = activeItems.map((item) => ({
       id: item.id,
       description: item.description.trim(),
-      partsCost: item.partsCost,
-      productsCost: item.productsCost,
-      servicesCost: item.servicesCost,
+      type: item.type,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      totalPrice: calculateMaintenanceItemTotal(item.quantity, item.unitPrice),
     }));
-    const summary = summarizeMaintenanceCostItems(normalizedCostItems);
+    const summary = summarizeMaintenanceItems(normalizedItems);
 
     const input: MaintenanceInput = {
       category,
@@ -256,7 +262,8 @@ export default function MaintenanceForm({
       title: title.trim(),
       reason: reason.trim(),
       maintenanceDate,
-      costItems: normalizedCostItems,
+      vehicleId: category === 'vehicle' ? vehicleId : null,
+      items: normalizedItems,
       partsCost: summary.partsCost,
       productsCost: summary.productsCost,
       servicesCost: summary.servicesCost,
@@ -290,7 +297,7 @@ export default function MaintenanceForm({
       }
       onOpenChange(false);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Erro inesperado ao salvar.';
+      const message = getMaintenanceErrorMessage(error);
       console.error('[MaintenanceForm] Erro ao salvar manutenção:', error);
       toast.error(`Não foi possível salvar a manutenção: ${message}`);
     } finally {
@@ -326,7 +333,11 @@ export default function MaintenanceForm({
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label className={labelClass}>Categoria *</Label>
-                <Select value={category} onValueChange={(value) => setCategory(value as MaintenanceCategory)}>
+                <Select value={category} onValueChange={(value) => {
+                  const nextCategory = value as MaintenanceCategory;
+                  setCategory(nextCategory);
+                  if (nextCategory !== 'vehicle') setVehicleId(null);
+                }}>
                   <SelectTrigger className={fieldClass}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="vehicle">Veicular</SelectItem>
@@ -335,6 +346,34 @@ export default function MaintenanceForm({
                   </SelectContent>
                 </Select>
               </div>
+              {category === 'vehicle' && (
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label className={labelClass}>Veículo (opcional)</Label>
+                  <Select
+                    value={vehicleId || 'unlinked'}
+                    onValueChange={(value) => setVehicleId(value === 'unlinked' ? null : value)}
+                    disabled={isVehiclesLoading}
+                  >
+                    <SelectTrigger className={fieldClass}><SelectValue placeholder="Selecione um veículo" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="unlinked">Sem vínculo</SelectItem>
+                      {vehicles.map((vehicle) => (
+                        <SelectItem key={vehicle.id} value={vehicle.id}>
+                          {vehicle.name}{vehicle.plate ? ` · ${vehicle.plate}` : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {vehicles.length === 0 && !isVehiclesLoading && (
+                    <p className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                      Ainda não há veículos cadastrados.
+                      <Button type="button" variant="link" size="sm" className="h-auto p-0" asChild>
+                        <Link to="/settings">Cadastre em Configurações</Link>
+                      </Button>
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label className={labelClass}>Tipo *</Label>
                 <Select value={maintenanceType} onValueChange={(value) => setMaintenanceType(value as MaintenanceType)}>
@@ -371,48 +410,70 @@ export default function MaintenanceForm({
 
             {sectionTitle(Hammer, 'Custos')}
             <div className="overflow-x-auto rounded-xl border border-border/60">
-              <table className="w-full min-w-[760px] text-sm">
+              <table className="w-full min-w-[780px] text-sm">
                 <thead className="bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 text-left">Descrição *</th>
-                    <th className="w-36 px-2 py-2 text-right">Peças</th>
-                    <th className="w-40 px-2 py-2 text-right">Produtos / insumos</th>
-                    <th className="w-40 px-2 py-2 text-right">Serviços / mão de obra</th>
-                    <th className="w-32 px-2 py-2 text-right">Total</th>
+                    <th className="w-36 px-2 py-2 text-left">Tipo</th>
+                    <th className="w-24 px-2 py-2 text-right">Quantidade</th>
+                    <th className="w-40 px-2 py-2 text-right">Preço unitário</th>
+                    <th className="w-32 px-2 py-2 text-right">Subtotal</th>
                     <th className="w-12 px-2 py-2" />
                   </tr>
                 </thead>
                 <tbody>
-                  {costItems.map((item) => {
-                    const lineTotal = calculateCostDraftTotal(item);
+                  {items.map((item) => {
+                    const lineTotal = calculateItemDraftTotal(item);
                     return (
                       <tr key={item.id} className="border-t border-border/50">
                         <td className="px-3 py-2">
                           <Input
                             value={item.description}
-                            onChange={(event) => updateCostItem(item.id, 'description', event.target.value)}
+                            onChange={(event) => updateMaintenanceItem(item.id, 'description', event.target.value)}
                             className="h-9"
-                            placeholder="Ex.: Óleo do radiador"
+                            placeholder="Ex.: Óleo do motor"
                             maxLength={300}
                           />
                         </td>
-                        {(['partsCost', 'productsCost', 'servicesCost'] as const).map((field) => (
-                          <td key={field} className="px-2 py-2">
-                            <div className="flex items-center gap-1">
-                              <Input
-                                inputMode="numeric"
-                                value={item[field]}
-                                onChange={(event) => updateCostItem(item.id, field, event.target.value)}
-                                className="h-9 text-right font-semibold"
-                                placeholder="R$ 0,00"
-                              />
-                              <CalculatorPopover
-                                currentValue={item[field]}
-                                onConfirm={(value) => updateCostItem(item.id, field, value)}
-                              />
-                            </div>
-                          </td>
-                        ))}
+                        <td className="px-2 py-2">
+                          <Select
+                            value={item.type}
+                            onValueChange={(value) => updateMaintenanceItem(item.id, 'type', value)}
+                          >
+                            <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="parts">Peças</SelectItem>
+                              <SelectItem value="products">Produtos / insumos</SelectItem>
+                              <SelectItem value="services">Serviços</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </td>
+                        <td className="px-2 py-2">
+                          <Input
+                            inputMode="decimal"
+                            value={item.quantity}
+                            onChange={(event) => updateMaintenanceItem(item.id, 'quantity', event.target.value)}
+                            className="h-9 text-right"
+                            placeholder="1"
+                            aria-label="Quantidade"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <div className="flex items-center gap-1">
+                            <Input
+                              inputMode="decimal"
+                              value={item.unitPrice}
+                              onChange={(event) => updateMaintenanceItem(item.id, 'unitPrice', event.target.value)}
+                              className="h-9 text-right font-semibold"
+                              placeholder="R$ 0,00"
+                              aria-label="Preço unitário"
+                            />
+                            <CalculatorPopover
+                              currentValue={item.unitPrice}
+                              onConfirm={(value) => updateMaintenanceItem(item.id, 'unitPrice', value)}
+                            />
+                          </div>
+                        </td>
                         <td className="px-2 py-2 text-right font-semibold text-foreground">{formatCurrency(lineTotal)}</td>
                         <td className="px-2 py-2 text-center">
                           <Button
@@ -421,8 +482,8 @@ export default function MaintenanceForm({
                             size="icon"
                             aria-label="Remover linha"
                             className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                            onClick={() => setCostItems((current) => current.length === 1
-                              ? [makeCostItemDraft()]
+                            onClick={() => setItems((current) => current.length === 1
+                              ? [makeMaintenanceItemDraft()]
                               : current.filter((currentItem) => currentItem.id !== item.id))}
                           >
                             <Trash2 className="h-4 w-4" />
@@ -438,7 +499,7 @@ export default function MaintenanceForm({
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => setCostItems((current) => [...current, makeCostItemDraft()])}
+              onClick={() => setItems((current) => [...current, makeMaintenanceItemDraft()])}
             >
               <Plus className="mr-2 h-4 w-4" /> Adicionar item
             </Button>

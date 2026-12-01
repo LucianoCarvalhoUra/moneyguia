@@ -661,6 +661,33 @@ export type Database = {
         }
         Relationships: []
       }
+      maintenance_vehicles: {
+        Row: {
+          created_at: string
+          id: string
+          name: string
+          plate: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          name: string
+          plate?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          name?: string
+          plate?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       maintenances: {
         Row: {
           category: "vehicle" | "residential" | "other"
@@ -670,6 +697,7 @@ export type Database = {
           email_notified_at: string | null
           has_warranty: boolean
           id: string
+          items: Json
           is_recurring: boolean
           maintenance_date: string
           maintenance_type: "preventive" | "corrective" | "inspection" | "upgrade"
@@ -689,6 +717,7 @@ export type Database = {
           total_cost: number
           updated_at: string
           user_id: string
+          vehicle_id: string | null
           warranty_months: number | null
           warranty_until: string | null
         }
@@ -700,6 +729,7 @@ export type Database = {
           email_notified_at?: string | null
           has_warranty?: boolean
           id?: string
+          items?: Json
           is_recurring?: boolean
           maintenance_date: string
           maintenance_type: "preventive" | "corrective" | "inspection" | "upgrade"
@@ -719,6 +749,7 @@ export type Database = {
           total_cost?: number
           updated_at?: string
           user_id: string
+          vehicle_id?: string | null
           warranty_months?: number | null
           warranty_until?: string | null
         }
@@ -730,6 +761,7 @@ export type Database = {
           email_notified_at?: string | null
           has_warranty?: boolean
           id?: string
+          items?: Json
           is_recurring?: boolean
           maintenance_date?: string
           maintenance_type?: "preventive" | "corrective" | "inspection" | "upgrade"
@@ -749,6 +781,7 @@ export type Database = {
           total_cost?: number
           updated_at?: string
           user_id?: string
+          vehicle_id?: string | null
           warranty_months?: number | null
           warranty_until?: string | null
         }

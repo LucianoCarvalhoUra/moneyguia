@@ -1,14 +1,23 @@
 import type { Database } from '@/integrations/supabase/types';
+import {
+  calculateMaintenanceItemTotal,
+  convertLegacyMaintenanceItems,
+  type MaintenanceItem as MaintenanceItemShape,
+  type MaintenanceItemType,
+} from '../../supabase/functions/_shared/maintenanceRules.ts';
 
 export type MaintenanceCategory = 'vehicle' | 'residential' | 'other';
 export type MaintenanceType = 'preventive' | 'corrective' | 'inspection' | 'upgrade';
+export type { MaintenanceItemType };
 
-export interface MaintenanceCostItem {
+export type MaintenanceItem = MaintenanceItemShape;
+
+export interface MaintenanceVehicle {
   id: string;
-  description: string;
-  partsCost: number;
-  productsCost: number;
-  servicesCost: number;
+  userId: string;
+  name: string;
+  plate: string | null;
+  createdAt: string;
 }
 
 export interface Maintenance {
@@ -19,7 +28,8 @@ export interface Maintenance {
   title: string;
   reason: string;
   maintenanceDate: string;
-  costItems: MaintenanceCostItem[];
+  vehicleId: string | null;
+  items: MaintenanceItem[];
   partsCost: number;
   productsCost: number;
   servicesCost: number;
@@ -47,28 +57,70 @@ export type MaintenanceInsert = Database['public']['Tables']['maintenances']['In
 export type MaintenanceUpdate = Database['public']['Tables']['maintenances']['Update'];
 export type MaintenanceInput = Omit<Maintenance, 'id' | 'userId' | 'createdAt' | 'updatedAt' | 'emailNotifiedAt'>;
 
-function parseMaintenanceCostItems(value: unknown): MaintenanceCostItem[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
+function parseMaintenanceItems(value: unknown): MaintenanceItem[] {
+  if (!Array.isArray(value) || value.length === 0) return [];
+  const parsed = value.flatMap((item) => {
     if (!item || typeof item !== 'object') return [];
     const raw = item as Record<string, unknown>;
     const description = typeof raw.description === 'string' ? raw.description.trim() : '';
-    if (!description) return [];
-    const partsCost = Number(raw.parts_cost);
-    const productsCost = Number(raw.products_cost);
-    const servicesCost = Number(raw.services_cost);
-    if (![partsCost, productsCost, servicesCost].every((cost) => Number.isFinite(cost) && cost >= 0)) return [];
-    return [{
-      id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(),
-      description,
-      partsCost,
-      productsCost,
-      servicesCost,
-    }];
+    const type = raw.type;
+    const quantity = Number(raw.quantity);
+    const unitPrice = Number(raw.unit_price);
+    if (
+      !description ||
+      (type !== 'parts' && type !== 'products' && type !== 'services') ||
+      !Number.isFinite(quantity) ||
+      !Number.isFinite(unitPrice)
+    ) return [];
+    try {
+      return [{
+        id: typeof raw.id === 'string' && raw.id ? raw.id : crypto.randomUUID(),
+        description,
+        type: type as MaintenanceItemType,
+        quantity,
+        unitPrice,
+        totalPrice: calculateMaintenanceItemTotal(quantity, unitPrice),
+      }];
+    } catch {
+      return [];
+    }
+  });
+  return parsed.length === value.length ? parsed : [];
+}
+
+function mapMaintenanceItemsToDatabase(items: MaintenanceItem[]) {
+  return items.map((item) => ({
+    id: item.id,
+    description: item.description,
+    type: item.type,
+    quantity: item.quantity,
+    unit_price: item.unitPrice,
+    total_price: calculateMaintenanceItemTotal(item.quantity, item.unitPrice),
+  }));
+}
+
+function mapMaintenanceItemsToLegacyDatabase(items: MaintenanceItem[]) {
+  return items.map((item) => {
+    const total = calculateMaintenanceItemTotal(item.quantity, item.unitPrice);
+    return {
+      id: item.id,
+      description: item.description,
+      parts_cost: item.type === 'parts' ? total : 0,
+      products_cost: item.type === 'products' ? total : 0,
+      services_cost: item.type === 'services' ? total : 0,
+    };
   });
 }
 
 export function mapMaintenanceFromRow(row: MaintenanceRow): Maintenance {
+  const partsCost = Number(row.parts_cost);
+  const productsCost = Number(row.products_cost);
+  const servicesCost = Number(row.services_cost);
+  const parsedItems = parseMaintenanceItems(row.items);
+  const items = parsedItems.length > 0
+    ? parsedItems
+    : convertLegacyMaintenanceItems(row.cost_items, { partsCost, productsCost, servicesCost });
+
   return {
     id: row.id,
     userId: row.user_id,
@@ -77,10 +129,11 @@ export function mapMaintenanceFromRow(row: MaintenanceRow): Maintenance {
     title: row.title,
     reason: row.reason,
     maintenanceDate: row.maintenance_date,
-    costItems: parseMaintenanceCostItems(row.cost_items),
-    partsCost: Number(row.parts_cost),
-    productsCost: Number(row.products_cost),
-    servicesCost: Number(row.services_cost),
+    vehicleId: row.vehicle_id,
+    items,
+    partsCost,
+    productsCost,
+    servicesCost,
     totalCost: Number(row.total_cost),
     hasWarranty: row.has_warranty,
     warrantyMonths: row.warranty_months,
@@ -101,21 +154,16 @@ export function mapMaintenanceFromRow(row: MaintenanceRow): Maintenance {
   };
 }
 
-export function mapMaintenanceToInsert(input: MaintenanceInput, userId: string): MaintenanceInsert {
+export function mapMaintenanceInputToPayload(input: MaintenanceInput): Omit<MaintenanceInsert, 'user_id'> {
   return {
-    user_id: userId,
     category: input.category,
     maintenance_type: input.maintenanceType,
     title: input.title,
     reason: input.reason,
     maintenance_date: input.maintenanceDate,
-    cost_items: input.costItems.map((item) => ({
-      id: item.id,
-      description: item.description,
-      parts_cost: item.partsCost,
-      products_cost: item.productsCost,
-      services_cost: item.servicesCost,
-    })),
+    vehicle_id: input.category === 'vehicle' ? input.vehicleId : null,
+    items: mapMaintenanceItemsToDatabase(input.items) as MaintenanceInsert['items'],
+    cost_items: mapMaintenanceItemsToLegacyDatabase(input.items) as MaintenanceInsert['cost_items'],
     parts_cost: input.partsCost,
     products_cost: input.productsCost,
     services_cost: input.servicesCost,
@@ -135,6 +183,13 @@ export function mapMaintenanceToInsert(input: MaintenanceInput, userId: string):
   };
 }
 
+export function mapMaintenanceToInsert(input: MaintenanceInput, userId: string): MaintenanceInsert {
+  return {
+    ...mapMaintenanceInputToPayload(input),
+    user_id: userId,
+  };
+}
+
 export function mapMaintenanceToUpdate(input: Partial<MaintenanceInput>): MaintenanceUpdate {
   const update: MaintenanceUpdate = {};
   if (input.category !== undefined) update.category = input.category;
@@ -142,13 +197,18 @@ export function mapMaintenanceToUpdate(input: Partial<MaintenanceInput>): Mainte
   if (input.title !== undefined) update.title = input.title;
   if (input.reason !== undefined) update.reason = input.reason;
   if (input.maintenanceDate !== undefined) update.maintenance_date = input.maintenanceDate;
-  if (input.costItems !== undefined) update.cost_items = input.costItems.map((item) => ({
-    id: item.id,
-    description: item.description,
-    parts_cost: item.partsCost,
-    products_cost: item.productsCost,
-    services_cost: item.servicesCost,
-  }));
+  if (input.category !== undefined && input.category !== 'vehicle') update.vehicle_id = null;
+  else if (input.vehicleId !== undefined) update.vehicle_id = input.vehicleId;
+  if (input.items !== undefined) {
+    update.items = mapMaintenanceItemsToDatabase(input.items) as MaintenanceUpdate['items'];
+    update.cost_items = mapMaintenanceItemsToLegacyDatabase(input.items) as MaintenanceUpdate['cost_items'];
+    if (input.items.length === 0) {
+      update.parts_cost = input.partsCost ?? 0;
+      update.products_cost = input.productsCost ?? 0;
+      update.services_cost = input.servicesCost ?? 0;
+      update.total_cost = input.totalCost ?? 0;
+    }
+  }
   if (input.partsCost !== undefined) update.parts_cost = input.partsCost;
   if (input.productsCost !== undefined) update.products_cost = input.productsCost;
   if (input.servicesCost !== undefined) update.services_cost = input.servicesCost;

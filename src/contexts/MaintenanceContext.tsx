@@ -1,23 +1,33 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
-import { getUpcomingDashboardMaintenances } from '../../supabase/functions/_shared/maintenanceRules';
+import {
+  getMaintenanceErrorMessage,
+  getUpcomingDashboardMaintenances,
+} from '../../supabase/functions/_shared/maintenanceRules';
 import {
   mapMaintenanceFromRow,
+  mapMaintenanceInputToPayload,
   mapMaintenanceToInsert,
   mapMaintenanceToUpdate,
   type Maintenance,
   type MaintenanceInput,
+  type MaintenanceVehicle,
 } from '@/types/maintenance';
 
 interface MaintenanceContextValue {
   maintenances: Maintenance[];
+  vehicles: MaintenanceVehicle[];
   isLoading: boolean;
+  isVehiclesLoading: boolean;
   totalMaintenanceCost: number;
   upcomingDashboardMaintenances: Maintenance[];
   fetchMaintenances: () => Promise<void>;
+  fetchVehicles: () => Promise<void>;
+  addVehicle: (name: string, plate: string | null) => Promise<MaintenanceVehicle>;
+  removeVehicle: (id: string) => Promise<void>;
   addMaintenance: (input: MaintenanceInput) => Promise<Maintenance>;
   updateMaintenance: (id: string, input: Partial<MaintenanceInput>) => Promise<void>;
   removeMaintenance: (id: string) => Promise<void>;
@@ -29,7 +39,10 @@ const MaintenanceContext = createContext<MaintenanceContextValue | undefined>(un
 export function MaintenanceProvider({ children }: { children: ReactNode }) {
   const { user, isAuthenticated } = useAuth();
   const [maintenances, setMaintenances] = useState<Maintenance[]>([]);
+  const [vehicles, setVehicles] = useState<MaintenanceVehicle[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isVehiclesLoading, setIsVehiclesLoading] = useState(false);
+  const vehicleFetchGeneration = useRef(0);
 
   const fetchMaintenances = useCallback(async () => {
     if (!user?.id || !isAuthenticated) {
@@ -51,12 +64,74 @@ export function MaintenanceProvider({ children }: { children: ReactNode }) {
     }
   }, [isAuthenticated, user?.id]);
 
+  const fetchVehicles = useCallback(async () => {
+    const requestGeneration = ++vehicleFetchGeneration.current;
+    if (!user?.id || !isAuthenticated) {
+      setVehicles([]);
+      setIsVehiclesLoading(false);
+      return;
+    }
+
+    setIsVehiclesLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('maintenance_vehicles')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: true });
+      if (error) throw error;
+      if (requestGeneration === vehicleFetchGeneration.current) {
+        setVehicles((data || []).map((vehicle) => ({
+          id: vehicle.id,
+          userId: vehicle.user_id,
+          name: vehicle.name,
+          plate: vehicle.plate,
+          createdAt: vehicle.created_at,
+        })));
+      }
+    } finally {
+      if (requestGeneration === vehicleFetchGeneration.current) setIsVehiclesLoading(false);
+    }
+  }, [isAuthenticated, user?.id]);
+
   useEffect(() => {
     fetchMaintenances().catch((error: Error) => {
       console.error('[MaintenanceContext] Erro ao carregar manutenções:', error);
-      toast.error(`Erro ao carregar manutenções: ${error.message}`);
+      toast.error(`Erro ao carregar manutenções: ${getMaintenanceErrorMessage(error)}`);
     });
-  }, [fetchMaintenances]);
+    fetchVehicles().catch((error: Error) => {
+      console.error('[MaintenanceContext] Erro ao carregar veículos:', error);
+      toast.error(`Erro ao carregar veículos: ${getMaintenanceErrorMessage(error)}`);
+    });
+  }, [fetchMaintenances, fetchVehicles]);
+
+  const addVehicle = useCallback(async (name: string, plate: string | null) => {
+    if (!user?.id) throw new Error('Usuário não autenticado.');
+    const { data, error } = await supabase
+      .from('maintenance_vehicles')
+      .insert({ user_id: user.id, name: name.trim(), plate: plate?.trim() || null })
+      .select('*')
+      .single();
+    if (error) throw error;
+    const created: MaintenanceVehicle = {
+      id: data.id,
+      userId: data.user_id,
+      name: data.name,
+      plate: data.plate,
+      createdAt: data.created_at,
+    };
+    setVehicles((current) => [...current, created]);
+    return created;
+  }, [user?.id]);
+
+  const removeVehicle = useCallback(async (id: string) => {
+    const { error } = await supabase.from('maintenance_vehicles').delete().eq('id', id);
+    if (error) throw error;
+    setVehicles((current) => current.filter((vehicle) => vehicle.id !== id));
+    setMaintenances((current) => current.map((maintenance) =>
+      maintenance.vehicleId === id ? { ...maintenance, vehicleId: null } : maintenance
+    ));
+  }, []);
 
   const addMaintenance = useCallback(async (input: MaintenanceInput) => {
     if (!user?.id) throw new Error('Usuário não autenticado.');
@@ -92,36 +167,7 @@ export function MaintenanceProvider({ children }: { children: ReactNode }) {
   const renewMaintenance = useCallback(async (previousId: string, input: MaintenanceInput) => {
     const { data, error } = await supabase.rpc('renew_maintenance', {
       p_previous_id: previousId,
-      p_new_maintenance: {
-        category: input.category,
-        maintenance_type: input.maintenanceType,
-        title: input.title,
-        reason: input.reason,
-        maintenance_date: input.maintenanceDate,
-        cost_items: input.costItems.map((item) => ({
-          id: item.id,
-          description: item.description,
-          parts_cost: item.partsCost,
-          products_cost: item.productsCost,
-          services_cost: item.servicesCost,
-        })),
-        parts_cost: input.partsCost,
-        products_cost: input.productsCost,
-        services_cost: input.servicesCost,
-        has_warranty: input.hasWarranty,
-        warranty_months: input.warrantyMonths,
-        warranty_until: input.warrantyUntil,
-        provider_name: input.providerName,
-        company_name: input.companyName,
-        provider_contact: input.providerContact,
-        is_recurring: input.isRecurring,
-        recurrence_interval_days: input.recurrenceIntervalDays,
-        next_maintenance_date: input.nextMaintenanceDate,
-        notify_next: input.notifyNext,
-        notify_days_before: input.notifyDaysBefore,
-        show_on_dashboard: input.showOnDashboard,
-        notes: input.notes,
-      },
+      p_new_maintenance: mapMaintenanceInputToPayload(input),
     });
     if (error) throw error;
     const created = mapMaintenanceFromRow(data);
@@ -154,10 +200,15 @@ export function MaintenanceProvider({ children }: { children: ReactNode }) {
   return (
     <MaintenanceContext.Provider value={{
       maintenances,
+      vehicles,
       isLoading,
+      isVehiclesLoading,
       totalMaintenanceCost,
       upcomingDashboardMaintenances: dashboardAlerts,
       fetchMaintenances,
+      fetchVehicles,
+      addVehicle,
+      removeVehicle,
       addMaintenance,
       updateMaintenance,
       removeMaintenance,
