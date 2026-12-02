@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { User, Shield, Loader2, Bell, Bot, Sparkles, CalendarClock, Mail, Send, Palette, Check, Car, Trash2 } from 'lucide-react';
+import { User, Shield, Loader2, Bell, Bot, Sparkles, CalendarClock, Mail, Send, Palette, Check, Car, Trash2, Pencil, X } from 'lucide-react';
 import UnifiedCategoryManager from '../components/settings/UnifiedCategoryManager';
 import EmailSmtpSettings from '@/components/settings/EmailSmtpSettings';
 import NotificationAlertsSettings from '@/components/settings/NotificationAlertsSettings';
@@ -37,7 +37,7 @@ interface Profile {
 export default function Settings() {
   const { user, hasFeatureAccess } = useAuth();
   const { expenses, updateExpense, categories } = useFinance();
-  const { vehicles, isVehiclesLoading, addVehicle, removeVehicle } = useMaintenance();
+  const { vehicles, isVehiclesLoading, addVehicle, updateVehicle, removeVehicle } = useMaintenance();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [alertDays, setAlertDays] = useState('2');
@@ -57,6 +57,10 @@ export default function Settings() {
   const [vehiclePlate, setVehiclePlate] = useState('');
   const [isSavingVehicle, setIsSavingVehicle] = useState(false);
   const [removingVehicleId, setRemovingVehicleId] = useState<string | null>(null);
+  const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
+  const [editingVehicleName, setEditingVehicleName] = useState('');
+  const [editingVehiclePlate, setEditingVehiclePlate] = useState('');
+  const [isUpdatingVehicle, setIsUpdatingVehicle] = useState(false);
 
   const handleBrandColorChange = (color: string) => {
     setBrandColor(saveBrandColor(color));
@@ -78,6 +82,35 @@ export default function Settings() {
       toast.error(`Não foi possível cadastrar o veículo: ${getMaintenanceErrorMessage(error)}`);
     } finally {
       setIsSavingVehicle(false);
+    }
+  };
+
+  const handleStartEditVehicle = (vehicle: { id: string; name: string; plate?: string | null }) => {
+    setEditingVehicleId(vehicle.id);
+    setEditingVehicleName(vehicle.name);
+    setEditingVehiclePlate(vehicle.plate || '');
+  };
+
+  const handleCancelEditVehicle = () => {
+    setEditingVehicleId(null);
+    setEditingVehicleName('');
+    setEditingVehiclePlate('');
+  };
+
+  const handleSaveEditVehicle = async (id: string) => {
+    if (!editingVehicleName.trim()) {
+      toast.error('Informe a identificação do veículo.');
+      return;
+    }
+    setIsUpdatingVehicle(true);
+    try {
+      await updateVehicle(id, editingVehicleName, editingVehiclePlate || null);
+      toast.success('Veículo atualizado.');
+      handleCancelEditVehicle();
+    } catch (error) {
+      toast.error(`Não foi possível atualizar o veículo: ${getMaintenanceErrorMessage(error)}`);
+    } finally {
+      setIsUpdatingVehicle(false);
     }
   };
 
@@ -410,26 +443,90 @@ export default function Settings() {
             <p className="text-sm text-muted-foreground">Nenhum veículo cadastrado.</p>
           ) : (
             <ul className="divide-y rounded-lg border">
-              {vehicles.map((vehicle) => (
-                <li key={vehicle.id} className="flex items-center gap-3 px-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{vehicle.name}</p>
-                    {vehicle.plate && <p className="text-xs text-muted-foreground">{vehicle.plate}</p>}
-                  </div>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Remover ${vehicle.name}`}
-                    onClick={() => handleRemoveVehicle(vehicle.id)}
-                    disabled={isVehiclesLoading || removingVehicleId === vehicle.id}
-                  >
-                    {removingVehicleId === vehicle.id
-                      ? <Loader2 className="h-4 w-4 animate-spin" />
-                      : <Trash2 className="h-4 w-4 text-destructive" />}
-                  </Button>
-                </li>
-              ))}
+              {vehicles.map((vehicle) => {
+                const isEditing = editingVehicleId === vehicle.id;
+                return (
+                  <li key={vehicle.id} className="flex items-center gap-3 px-3 py-2">
+                    {isEditing ? (
+                      <>
+                        <div className="grid flex-1 gap-2 sm:grid-cols-2">
+                          <Input
+                            value={editingVehicleName}
+                            onChange={(e) => setEditingVehicleName(e.target.value)}
+                            placeholder="Identificação *"
+                            maxLength={120}
+                            disabled={isUpdatingVehicle}
+                            aria-label="Editar identificação do veículo"
+                          />
+                          <Input
+                            value={editingVehiclePlate}
+                            onChange={(e) => setEditingVehiclePlate(e.target.value)}
+                            placeholder="Placa (opcional)"
+                            maxLength={12}
+                            disabled={isUpdatingVehicle}
+                            aria-label="Editar placa do veículo"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Salvar ${vehicle.name}`}
+                            onClick={() => handleSaveEditVehicle(vehicle.id)}
+                            disabled={isUpdatingVehicle}
+                          >
+                            {isUpdatingVehicle
+                              ? <Loader2 className="h-4 w-4 animate-spin" />
+                              : <Check className="h-4 w-4 text-emerald-600" />}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Cancelar edição"
+                            onClick={handleCancelEditVehicle}
+                            disabled={isUpdatingVehicle}
+                          >
+                            <X className="h-4 w-4 text-muted-foreground" />
+                          </Button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium">{vehicle.name}</p>
+                          {vehicle.plate && <p className="text-xs text-muted-foreground">{vehicle.plate}</p>}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Editar ${vehicle.name}`}
+                            onClick={() => handleStartEditVehicle(vehicle)}
+                            disabled={isVehiclesLoading || removingVehicleId === vehicle.id}
+                          >
+                            <Pencil className="h-4 w-4 text-muted-foreground" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Remover ${vehicle.name}`}
+                            onClick={() => handleRemoveVehicle(vehicle.id)}
+                            disabled={isVehiclesLoading || removingVehicleId === vehicle.id}
+                          >
+                            {removingVehicleId === vehicle.id
+                              ? <Loader2 className="h-4 w-4 animate-spin" />
+                              : <Trash2 className="h-4 w-4 text-destructive" />}
+                          </Button>
+                        </div>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </CardContent>

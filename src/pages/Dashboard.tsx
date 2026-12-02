@@ -1,10 +1,11 @@
-﻿﻿import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useFinance } from '@/contexts/FinanceContext';
 import { useIncome } from '@/contexts/IncomeContext';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Plus, ChevronLeft, ChevronRight, Wallet, TrendingUp, TrendingDown, AlertTriangle, X, Eye, Clock, ArrowRight, CalendarClock, Car, Home, Wrench } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Plus, ChevronLeft, ChevronRight, Wallet, TrendingUp, TrendingDown, AlertTriangle, X, Eye, Clock, ArrowRight, CalendarClock, Car, Home, Wrench, BellRing, CheckCircle2 } from 'lucide-react';
 import CategoryChart from '@/components/dashboard/CategoryChart';
 import RecentExpenses from '@/components/dashboard/RecentExpenses';
 import IncomeExpenseChart from '@/components/dashboard/IncomeExpenseChart';
@@ -21,6 +22,7 @@ import { DEFAULT_DASHBOARD_SETTINGS, DashboardSettings } from '@/components/dash
 import ExpenseClassificationChart from '@/components/dashboard/ExpenseClassificationChart';
 import MonthlyComparisonChart from '@/components/dashboard/MonthlyComparisonChart';
 import UpcomingDueExpenses from '@/components/dashboard/UpcomingDueExpenses';
+import UpcomingMaintenances from '@/components/dashboard/UpcomingMaintenances';
 import { useUserPlan } from '@/hooks/useUserPlan';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMaintenance } from '@/contexts/MaintenanceContext';
@@ -66,7 +68,7 @@ export default function Dashboard() {
   useEffect(() => {
     const stored = localStorage.getItem('dashboard_settings');
     if (stored) {
-      setSettings(JSON.parse(stored));
+      setSettings({ ...DEFAULT_DASHBOARD_SETTINGS, ...JSON.parse(stored) });
     }
   }, []);
 
@@ -281,6 +283,40 @@ export default function Dashboard() {
   const previousMonthLabelRaw = format(new Date(previousYear, previousMonth, 1), 'MMMM', { locale: ptBR });
   const previousMonthLabel = previousMonthLabelRaw.charAt(0).toUpperCase() + previousMonthLabelRaw.slice(1);
 
+  const { maintenances: allMaintenances, vehicles: maintenanceVehicles } = useMaintenance();
+
+  const headerAlerts = useMemo(() => {
+    const today = startOfDay(new Date());
+    const limitDate = addDays(today, Math.max(alertConfig.days || 2, 7));
+
+    const dueExpenses = expenses
+      .filter((e) => {
+        if (e.isPaid) return false;
+        const due = startOfDay(new Date(e.dueDate));
+        return !isBefore(limitDate, due);
+      })
+      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+
+    const dueMaintenances = allMaintenances
+      .filter((m) => {
+        if (!m.nextMaintenanceDate) return false;
+        const next = startOfDay(parseISO(m.nextMaintenanceDate));
+        return !isBefore(limitDate, next);
+      })
+      .sort((a, b) => String(a.nextMaintenanceDate).localeCompare(String(b.nextMaintenanceDate)));
+
+    const hasOverdue =
+      dueExpenses.some((e) => isBefore(startOfDay(new Date(e.dueDate)), today)) ||
+      dueMaintenances.some((m) => isBefore(startOfDay(parseISO(m.nextMaintenanceDate!)), today));
+
+    return {
+      expenses: dueExpenses,
+      maintenances: dueMaintenances,
+      total: dueExpenses.length + dueMaintenances.length,
+      hasOverdue,
+    };
+  }, [expenses, allMaintenances, alertConfig.days]);
+
   const totalOverdueCount = overdueItems.expenses.length + overdueItems.incomes.length;
 
   const handleAlertClick = () => {
@@ -451,10 +487,112 @@ export default function Dashboard() {
           <h1 className="text-2xl font-bold text-foreground">Dashboard</h1>
           <p className="text-muted-foreground">Visão geral do seu orçamento</p>
         </div>
-        <Button className="bg-primary text-primary-foreground shadow-sm hover:bg-primary/90" onClick={() => setFormOpen(true)}>
+        <div className="flex items-center gap-2.5">
+          {headerAlerts.total > 0 && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-label="Alertas de vencimentos e manutenções"
+                  className={
+                    headerAlerts.hasOverdue
+                      ? "relative gap-2 border-red-300 bg-red-50 text-red-700 hover:bg-red-100 hover:text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+                      : "relative gap-2 border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 hover:text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                  }
+                >
+                  <span className="relative flex h-2.5 w-2.5">
+                    <span
+                      className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-75 ${
+                        headerAlerts.hasOverdue ? "bg-red-500" : "bg-amber-500"
+                      }`}
+                    />
+                    <span
+                      className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
+                        headerAlerts.hasOverdue ? "bg-red-600" : "bg-amber-500"
+                      }`}
+                    />
+                  </span>
+                  <BellRing className="h-4 w-4" />
+                  <span className="text-xs font-semibold">
+                    {headerAlerts.total} {headerAlerts.total === 1 ? "Alerta" : "Alertas"}
+                  </span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 sm:w-96 p-0">
+                <div className="border-b px-4 py-3">
+                  <p className="text-sm font-semibold text-foreground">Avisos Próximos do Vencimento</p>
+                  <p className="text-xs text-muted-foreground">
+                    Despesas e manutenções vencidas ou previstas para os próximos dias
+                  </p>
+                </div>
+                <div className="max-h-80 divide-y overflow-y-auto">
+                  {headerAlerts.expenses.slice(0, 4).map((exp) => {
+                    const due = startOfDay(new Date(exp.dueDate));
+                    const isOver = isBefore(due, startOfDay(new Date()));
+                    return (
+                      <button
+                        key={exp.id}
+                        type="button"
+                        onClick={() => navigate("/expenses")}
+                        className="flex w-full items-start justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-muted/50"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-foreground">
+                            Despesa: {exp.description}
+                          </p>
+                          <p className={`text-[11px] ${isOver ? "text-red-600 font-medium" : "text-amber-700"}`}>
+                            {isOver ? "Vencida em " : "Vence em "}
+                            {format(due, "dd/MM/yyyy", { locale: ptBR })}
+                          </p>
+                        </div>
+                        <span className="shrink-0 text-xs font-semibold text-foreground">
+                          {new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(exp.amount)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {headerAlerts.maintenances.slice(0, 4).map((maint) => {
+                    const next = startOfDay(parseISO(maint.nextMaintenanceDate!));
+                    const isOver = isBefore(next, startOfDay(new Date()));
+                    const veh = maintenanceVehicles.find((v) => v.id === maint.vehicleId);
+                    return (
+                      <button
+                        key={maint.id}
+                        type="button"
+                        onClick={() => navigate("/maintenances")}
+                        className="flex w-full items-start justify-between gap-2 px-4 py-2.5 text-left transition-colors hover:bg-muted/50"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-foreground">
+                            Manutenção: {maint.title} {veh ? `(${veh.name})` : ""}
+                          </p>
+                          <p className={`text-[11px] ${isOver ? "text-red-600 font-medium" : "text-amber-700"}`}>
+                            {isOver ? "Atrasada desde " : "Prevista para "}
+                            {format(next, "dd/MM/yyyy", { locale: ptBR })}
+                          </p>
+                        </div>
+                        <Wrench className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${isOver ? "text-red-600" : "text-amber-600"}`} />
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between border-t bg-muted/30 px-4 py-2 text-xs">
+                  <button type="button" onClick={() => navigate("/expenses")} className="font-medium text-primary hover:underline">
+                    Ver despesas
+                  </button>
+                  <button type="button" onClick={() => navigate("/maintenances")} className="font-medium text-primary hover:underline">
+                    Ver manutenções
+                  </button>
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+          <Button className="bg-primary text-primary-foreground shadow-sm hover:bg-primary/90" onClick={() => setFormOpen(true)}>
           <Plus className="w-4 h-4 mr-2" />
           Nova Despesa
         </Button>
+        </div>
       </div>
 
       {/* Month Navigation */}
@@ -660,6 +798,7 @@ export default function Dashboard() {
 
       {/* Pending Expenses List */}
       {settings.showUpcomingDue && <UpcomingDueExpenses />}
+      {settings.showUpcomingMaintenances && <UpcomingMaintenances />}
 
       {/* Pending Expenses List */}
       <PendingExpensesList selectedMonth={selectedMonth} selectedYear={selectedYear} />

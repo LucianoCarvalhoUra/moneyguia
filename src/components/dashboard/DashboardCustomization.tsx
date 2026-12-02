@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { LayoutDashboard, PieChart, TrendingUp, BarChart3, Wallet, ArrowUpDown, CalendarDays } from 'lucide-react';
+import { LayoutDashboard, PieChart, TrendingUp, BarChart3, Wallet, ArrowUpDown, CalendarDays, Wrench } from 'lucide-react';
 
 export interface DashboardSettings {
   showEssential: boolean;
@@ -15,6 +15,7 @@ export interface DashboardSettings {
   showProjection: boolean;
   showComparison: boolean;
   showUpcomingDue: boolean;
+  showUpcomingMaintenances: boolean;
 }
 
 export const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
@@ -28,6 +29,7 @@ export const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
   showProjection: true,
   showComparison: true,
   showUpcomingDue: true,
+  showUpcomingMaintenances: true,
 };
 
 export default function DashboardCustomization() {
@@ -36,7 +38,7 @@ export default function DashboardCustomization() {
   useEffect(() => {
     const stored = localStorage.getItem('dashboard_settings');
     if (stored) {
-      setSettings(JSON.parse(stored));
+      setSettings({ ...DEFAULT_DASHBOARD_SETTINGS, ...JSON.parse(stored) });
     }
   }, []);
 
@@ -51,6 +53,7 @@ export default function DashboardCustomization() {
     { key: 'showProjection', label: 'Projeção de Saldo', desc: 'Tendência para os próximos 3 meses', icon: TrendingUp },
     { key: 'showDailyFlow', label: 'Fluxo Diário', desc: 'Entradas e saídas por dia', icon: BarChart3 },
     { key: 'showUpcomingDue', label: 'Exibir Próximos Vencimentos', desc: 'Mostra as 5 próximas despesas não pagas', icon: CalendarDays },
+    { key: 'showUpcomingMaintenances', label: 'Exibir Próximas Manutenções', desc: 'Mostra manutenções próximas do vencimento', icon: Wrench },
     { key: 'showComparison', label: 'Comparativo Mensal', desc: 'Gastos por categoria vs mês anterior', icon: ArrowUpDown },
     { key: 'showEssential', label: 'Despesas Essenciais', desc: 'Habitação, Saúde, Alimentação', icon: Wallet },
     { key: 'showSuperfluous', label: 'Despesas Supérfluas', desc: 'Lazer, Streaming, Compras', icon: Wallet },

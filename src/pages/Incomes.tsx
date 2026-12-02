@@ -1,4 +1,5 @@
-﻿﻿import { useState, useMemo, useEffect } from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
+import { useState, useMemo, useEffect } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useIncome } from '@/contexts/IncomeContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -25,7 +26,7 @@ import {
 } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { format, isBefore, startOfDay } from 'date-fns';
+import { format, isBefore, startOfDay, addMonths } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Search, Plus, Pencil, Trash2, Calendar, Filter, X, ChevronLeft, ChevronRight, History, CalendarClock, CalendarDays, Check, Copy, EyeOff, ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -66,6 +67,8 @@ export default function Incomes() {
   const [incomeToDelete, setIncomeToDelete] = useState<Income | null>(null);
   const [selectedDeleteScope, setSelectedDeleteScope] = useState<'single' | 'future' | 'past' | 'all'>('single');
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isBulkCopying, setIsBulkCopying] = useState(false);
 
   const getMonthLabel = (monthIndex: number) => {
     const label = format(new Date(selectedYear, monthIndex, 1), 'MMMM', { locale: ptBR });
@@ -322,13 +325,99 @@ export default function Incomes() {
 
   const handleDuplicate = (income: Income) => {
     setEditingIncome(null);
+    const rawRec = income.receiveDate || (income as any).receive_date;
+    let baseRecDate: Date;
+    if (rawRec instanceof Date) {
+      baseRecDate = new Date(rawRec.getFullYear(), rawRec.getMonth(), rawRec.getDate(), 12);
+    } else if (rawRec) {
+      const [y, m, d] = String(rawRec).split('T')[0].split('-').map(Number);
+      baseRecDate = new Date(y, m - 1, d, 12);
+    } else {
+      baseRecDate = new Date();
+    }
+
     setDuplicatingIncome({
       ...income,
-      title: `${income.title} (Cópia)`,
-      receiveDate: new Date().toISOString() as unknown as Date,
+      receiveDate: addMonths(baseRecDate, 1).toISOString() as unknown as Date,
       isReceived: false,
     });
     setIsFormOpen(true);
+  };
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [selectedMonth, selectedYear]);
+
+  const allFilteredSelected =
+    filteredIncomes.length > 0 &&
+    filteredIncomes.every((item) => selectedIds.includes(item.id));
+
+  const toggleSelectAll = (checked: boolean) => {
+    if (checked) {
+      setSelectedIds(filteredIncomes.map((item) => item.id));
+    } else {
+      setSelectedIds([]);
+    }
+  };
+
+  const toggleSelectOne = (id: string, checked: boolean) => {
+    setSelectedIds((prev) =>
+      checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((item) => item !== id)
+    );
+  };
+
+  const handleBulkCopyNextMonth = async () => {
+    const itemsToCopy = filteredIncomes.filter((item) => selectedIds.includes(item.id));
+    if (itemsToCopy.length === 0) return;
+
+    setIsBulkCopying(true);
+    try {
+      const authUser = user || (await supabase.auth.getUser()).data.user;
+      if (!authUser) throw new Error('Usuário não autenticado.');
+
+      const toDateObj = (raw: any) => {
+        if (!raw) return new Date();
+        if (raw instanceof Date) return new Date(raw.getFullYear(), raw.getMonth(), raw.getDate(), 12);
+        const [y, m, d] = String(raw).split('T')[0].split('-').map(Number);
+        return new Date(y, m - 1, d, 12);
+      };
+
+      const rowsToInsert = itemsToCopy.map((item) => {
+        const rawRec = item.receiveDate || (item as any).receive_date;
+        const nextRecStr = format(addMonths(toDateObj(rawRec), 1), 'yyyy-MM-dd');
+
+        return {
+          user_id: authUser.id,
+          category_id: item.categoryId || (item as any).category_id || null,
+          subcategory_id: item.subcategoryId || (item as any).subcategory_id || null,
+          title: item.title,
+          description: item.description || null,
+          amount: item.amount,
+          receive_date: nextRecStr,
+          account_id: item.accountId || (item as any).account_id || null,
+          is_received: false,
+          is_recurring: false,
+          installments: null,
+          current_installment: null,
+          recurrence_id: null,
+          exclude_from_calculations: item.excludeFromCalculations ?? (item as any).exclude_from_calculations ?? false,
+        };
+      });
+
+      const { error } = await supabase.from('incomes').insert(rowsToInsert);
+      if (error) throw error;
+
+      await refreshData();
+      setSelectedIds([]);
+      toast.success(
+        `${rowsToInsert.length} ${rowsToInsert.length === 1 ? 'receita copiada' : 'receitas copiadas'} para o mês seguinte!`
+      );
+    } catch (err: any) {
+      console.error('Erro ao copiar receitas em massa:', err);
+      toast.error(`Erro ao copiar receitas: ${err.message || err}`);
+    } finally {
+      setIsBulkCopying(false);
+    }
   };
 
 
@@ -555,11 +644,53 @@ export default function Incomes() {
         )}
       </div>
 
+      {/* Barra de Seleção / Cópia em Massa */}
+      {filteredIncomes.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5 shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <Checkbox
+              id="select-all-incomes"
+              checked={allFilteredSelected}
+              onCheckedChange={(checked) => toggleSelectAll(Boolean(checked))}
+            />
+            <label htmlFor="select-all-incomes" className="text-sm font-medium cursor-pointer select-none">
+              {selectedIds.length > 0
+                ? `${selectedIds.length} ${selectedIds.length === 1 ? 'receita selecionada' : 'receitas selecionadas'}`
+                : 'Selecionar todos'}
+            </label>
+          </div>
+          {selectedIds.length > 0 && (
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setSelectedIds([])}
+                disabled={isBulkCopying}
+              >
+                Limpar
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleBulkCopyNextMonth}
+                disabled={isBulkCopying}
+                className="bg-primary text-primary-foreground hover:bg-primary/90"
+              >
+                <Copy className="w-4 h-4 mr-1.5" />
+                {isBulkCopying ? 'Copiando...' : `Copiar receitas (${selectedIds.length})`}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
       <Card className="hidden md:block">
         <CardContent className="p-0">
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-10">
+                  <Checkbox checked={allFilteredSelected} onCheckedChange={(checked) => toggleSelectAll(Boolean(checked))} aria-label="Selecionar todas as receitas" />
+                </TableHead>
                 <TableHead>
                   <button type="button" onClick={() => handleSort('category')} className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground">
                     Categoria {renderSortIcon('category')}
@@ -590,7 +721,7 @@ export default function Incomes() {
             </TableHeader>
             <TableBody>
               {filteredIncomes.length === 0 ? (
-                <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">Nenhuma receita encontrada.</TableCell></TableRow>
+                <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Nenhuma receita encontrada.</TableCell></TableRow>
               ) : (
                 filteredIncomes.map((income) => {
                   const category = incomeCategories.find(c => c.id === income.categoryId);
@@ -617,6 +748,9 @@ export default function Incomes() {
                       )}
                       onClick={() => handleEdit(income)}
                     >
+                      <TableCell onClick={(e) => e.stopPropagation()} className="w-10">
+                        <Checkbox checked={selectedIds.includes(income.id)} onCheckedChange={(checked) => toggleSelectOne(income.id, Boolean(checked))} aria-label={`Selecionar ${income.title}`} />
+                      </TableCell>
                       <TableCell className="font-medium">
                          <div className="flex items-center gap-2">
                           {income.excludeFromCalculations && (

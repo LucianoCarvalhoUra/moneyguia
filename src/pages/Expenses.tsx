@@ -1,4 +1,4 @@
-﻿import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { useFinance } from '@/contexts/FinanceContext';
 import { supabase } from '@/integrations/supabase/client';
@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/select';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Checkbox } from '@/components/ui/checkbox';
 import { format, isBefore, startOfDay, parseISO, addMonths } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Search, Plus, Pencil, Trash2, Calendar, Filter, X, ChevronLeft, ChevronRight, History, CalendarClock, CalendarDays, Copy, Check, ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
@@ -61,6 +62,8 @@ export default function Expenses() {
   const [expenseToDelete, setExpenseToDelete] = useState<Expense | null>(null);
   const [selectedDeleteScope, setSelectedDeleteScope] = useState<'single' | 'future' | 'past' | 'all'>('single');
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isBulkCopying, setIsBulkCopying] = useState(false);
 
   const getMonthLabel = (monthIndex: number) => {
     const label = format(new Date(selectedYear, monthIndex, 1), 'MMMM', { locale: ptBR });
@@ -314,6 +317,87 @@ export default function Expenses() {
     setIsFormOpen(true);
   };
 
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [selectedMonth, selectedYear]);
+
+  const allFilteredSelected =
+    filteredExpenses.length > 0 &&
+    filteredExpenses.every((item) => selectedIds.includes(item.id));
+
+  const toggleSelectAll = (checked: boolean) => {
+    if (checked) {
+      setSelectedIds(filteredExpenses.map((item) => item.id));
+    } else {
+      setSelectedIds([]);
+    }
+  };
+
+  const toggleSelectOne = (id: string, checked: boolean) => {
+    setSelectedIds((prev) =>
+      checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((item) => item !== id)
+    );
+  };
+
+  const handleBulkCopyNextMonth = async () => {
+    const itemsToCopy = filteredExpenses.filter((item) => selectedIds.includes(item.id));
+    if (itemsToCopy.length === 0) return;
+
+    setIsBulkCopying(true);
+    try {
+      const authUser = (await supabase.auth.getUser()).data.user;
+      if (!authUser) throw new Error('Usuário não autenticado.');
+
+      const toDateObj = (raw: any) => {
+        if (!raw) return new Date();
+        if (raw instanceof Date) return new Date(raw.getFullYear(), raw.getMonth(), raw.getDate(), 12);
+        const [y, m, d] = String(raw).split('T')[0].split('-').map(Number);
+        return new Date(y, m - 1, d, 12);
+      };
+
+      const rowsToInsert = itemsToCopy.map((item) => {
+        const rawDue = item.dueDate || (item as any).due_date;
+        const nextDueStr = format(addMonths(toDateObj(rawDue), 1), 'yyyy-MM-dd');
+        const rawExpDate = item.expenseDate || (item as any).expense_date;
+        const expDateStr = rawExpDate ? format(toDateObj(rawExpDate), 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd');
+
+        return {
+          user_id: authUser.id,
+          category_id: item.categoryId || (item as any).category_id || null,
+          subcategory_id: item.subcategoryId || (item as any).subcategory_id || null,
+          description: item.description,
+          amount: item.amount,
+          expense_date: expDateStr,
+          due_date: nextDueStr,
+          payment_method: item.paymentMethod || (item as any).payment_method || 'pix',
+          account_id: item.accountId || (item as any).account_id || null,
+          card_id: item.cardId || (item as any).card_id || null,
+          is_paid: false,
+          is_recurring: false,
+          installments: null,
+          current_installment: null,
+          recurrence_id: null,
+          observation: (item as any).observation || null,
+          exclude_from_calculations: (item as any).excludeFromCalculations ?? (item as any).exclude_from_calculations ?? false,
+        };
+      });
+
+      const { error } = await supabase.from('expenses').insert(rowsToInsert);
+      if (error) throw error;
+
+      await refreshData();
+      setSelectedIds([]);
+      toast.success(
+        `${rowsToInsert.length} ${rowsToInsert.length === 1 ? 'despesa copiada' : 'despesas copiadas'} para o mês seguinte!`
+      );
+    } catch (err: any) {
+      console.error('Erro ao copiar despesas em massa:', err);
+      toast.error(`Erro ao copiar despesas: ${err.message || err}`);
+    } finally {
+      setIsBulkCopying(false);
+    }
+  };
+
   const handleDuplicate = (expense: Expense) => {
     setEditingExpense(null);
     const rawDue = expense.dueDate || (expense as any).due_date;
@@ -334,6 +418,7 @@ export default function Expenses() {
     });
     setIsFormOpen(true);
   };
+
 
   return (
     <div className="space-y-6">
@@ -538,12 +623,55 @@ export default function Expenses() {
         )}
       </div>
 
+      {/* Barra de Seleção / Cópia em Massa */}
+      {filteredExpenses.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5 shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <Checkbox
+              id="select-all-expenses"
+              checked={allFilteredSelected}
+              onCheckedChange={(checked) => toggleSelectAll(Boolean(checked))}
+            />
+            <label htmlFor="select-all-expenses" className="text-sm font-medium cursor-pointer select-none">
+              {selectedIds.length > 0
+                ? `${selectedIds.length}${selectedIds.length === 1 ? 'despesa selecionada' : 'despesas selecionadas'}`
+                : 'Selecionar todos'}
+            </label>
+          </div>
+          {selectedIds.length > 0 && (
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setSelectedIds([])}
+                disabled={isBulkCopying}
+              >
+                Limpar
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleBulkCopyNextMonth}
+                disabled={isBulkCopying}
+                className="bg-primary text-primary-foreground hover:bg-primary/90"
+              >
+                <Copy className="w-4 h-4 mr-1.5" />
+                {isBulkCopying ? 'Copiando...' : `Copiar despesas (${selectedIds.length})`}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mobile Cards */}
       {/* Desktop Table */}
       <Card className="hidden md:block">
         <CardContent className="p-0">
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-10">
+                  <Checkbox checked={allFilteredSelected} onCheckedChange={(checked) => toggleSelectAll(Boolean(checked))} aria-label="Selecionar todas as despesas" />
+                </TableHead>
                 <TableHead>
                   <button type="button" onClick={() => handleSort('category')} className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground">
                     Categoria {renderSortIcon('category')}
@@ -574,7 +702,7 @@ export default function Expenses() {
             </TableHeader>
             <TableBody>
               {filteredExpenses.length === 0 ? (
-                <TableRow><TableCell colSpan={6} className="text-center py-8 text-muted-foreground">Nenhuma despesa encontrada.</TableCell></TableRow>
+                <TableRow><TableCell colSpan={7} className="text-center py-8 text-muted-foreground">Nenhuma despesa encontrada.</TableCell></TableRow>
               ) : (
                 filteredExpenses.map((expense) => {
                     const category = categories.find(c => c.id === expense.categoryId);
@@ -601,6 +729,9 @@ export default function Expenses() {
                       )}
                       onClick={() => handleEdit(expense)}
                     >
+                      <TableCell onClick={(e) => e.stopPropagation()} className="w-10">
+                        <Checkbox checked={selectedIds.includes(expense.id)} onCheckedChange={(checked) => toggleSelectOne(expense.id, Boolean(checked))} aria-label={`Selecionar ${expense.description}`} />
+                      </TableCell>
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
                           {(expense as any).excludeFromCalculations && (

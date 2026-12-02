@@ -27,6 +27,7 @@ interface MaintenanceContextValue {
   fetchMaintenances: () => Promise<void>;
   fetchVehicles: () => Promise<void>;
   addVehicle: (name: string, plate: string | null) => Promise<MaintenanceVehicle>;
+  updateVehicle: (id: string, name: string, plate: string | null) => Promise<MaintenanceVehicle>;
   removeVehicle: (id: string) => Promise<void>;
   addMaintenance: (input: MaintenanceInput) => Promise<Maintenance>;
   updateMaintenance: (id: string, input: Partial<MaintenanceInput>) => Promise<void>;
@@ -124,6 +125,25 @@ export function MaintenanceProvider({ children }: { children: ReactNode }) {
     return created;
   }, [user?.id]);
 
+  const updateVehicle = useCallback(async (id: string, name: string, plate: string | null) => {
+    const { data, error } = await supabase
+      .from('maintenance_vehicles')
+      .update({ name: name.trim(), plate: plate?.trim() || null })
+      .eq('id', id)
+      .select('*')
+      .single();
+    if (error) throw error;
+    const updated: MaintenanceVehicle = {
+      id: data.id,
+      userId: data.user_id,
+      name: data.name,
+      plate: data.plate,
+      createdAt: data.created_at,
+    };
+    setVehicles((current) => current.map((vehicle) => (vehicle.id === id ? updated : vehicle)));
+    return updated;
+  }, []);
+
   const removeVehicle = useCallback(async (id: string) => {
     const { error } = await supabase.from('maintenance_vehicles').delete().eq('id', id);
     if (error) throw error;
@@ -208,6 +228,7 @@ export function MaintenanceProvider({ children }: { children: ReactNode }) {
       fetchMaintenances,
       fetchVehicles,
       addVehicle,
+      updateVehicle,
       removeVehicle,
       addMaintenance,
       updateMaintenance,
